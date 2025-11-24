@@ -1,0 +1,218 @@
+import OpenAI from 'openai';
+import { db } from '@/lib/db';
+import { contentItems, userCorrections, categories, tags } from '@/lib/db/schema';
+import { sql, eq, desc } from 'drizzle-orm';
+import { findSimilarItems } from './similarity';
+import { appConfig } from '@/lib/config';
+
+// Only create OpenAI client if API key is configured
+let openai: OpenAI | null = null;
+
+if (appConfig.ai.openaiApiKey) {
+    openai = new OpenAI({ apiKey: appConfig.ai.openaiApiKey });
+}
+
+interface CategorizationInput {
+    userId: string;
+    title: string;
+    summary: string;
+    embedding: number[];
+    typeHint?: string;
+}
+
+interface CategorizationResult {
+    tags: string[];
+    categories: string[];
+    keywords: string[];
+    entities: string[];
+    sentiment?: string;
+    confidence: number;
+    method: 'embedding' | 'llm' | 'manual';
+    reasoning: string;
+}
+
+export async function categorizeContent(input: CategorizationInput): Promise<CategorizationResult> {
+    const { userId, title, summary, embedding, typeHint } = input;
+
+    // Step 1: Try vector similarity matching (fast & cheap)
+    // We need to implement findSimilarByEmbedding in similarity.ts or here.
+    // For now, let's assume we use LLM if confidence is low or no matches.
+    // But the requirement says "Hybrid AI Strategy".
+
+    // Let's implement a simple check here or call similarity service.
+    // To avoid circular deps, maybe keep it here or in similarity.ts?
+    // The user provided code put it here.
+
+    const similarItems = await findSimilarItems(userId, embedding, 3);
+
+    if (similarItems.length > 0 && similarItems[0].similarity > 0.85) {
+        // High confidence - reuse existing categorization
+        const topMatch = similarItems[0];
+
+        // Get tags and categories for the similar item
+        const matchedItem = await db.query.contentItems.findFirst({
+            where: eq(contentItems.id, topMatch.id),
+            with: {
+                tags: { with: { tag: true } },
+                categories: { with: { category: true } },
+            },
+        });
+
+        if (matchedItem) {
+            return {
+                tags: matchedItem.tags.map((t: any) => t.tag.name),
+                categories: matchedItem.categories.map((c: any) => c.category.name),
+                keywords: matchedItem.aiKeywords || [],
+                entities: matchedItem.aiEntities || [],
+                sentiment: matchedItem.aiSentiment || undefined,
+                confidence: topMatch.similarity,
+                method: 'embedding',
+                reasoning: `Highly similar to "${topMatch.title}" (${Math.round(topMatch.similarity * 100)}% match)`,
+            };
+        }
+    }
+
+    // Step 2: Low confidence or no matches - use LLM with context
+    return await categorizeWithLLM(userId, title, summary, typeHint);
+}
+
+async function categorizeWithLLM(
+    userId: string,
+    title: string,
+    summary: string,
+    typeHint?: string
+): Promise<CategorizationResult> {
+    // If OpenAI is not configured, use basic fallback
+    if (!openai) {
+        return fallbackCategorization(title, summary, typeHint);
+    }
+
+    try {
+        // Get user's past corrections to learn preferences
+        const corrections = await db.query.userCorrections.findMany({
+            where: eq(userCorrections.userId, userId),
+            orderBy: [desc(userCorrections.createdAt)],
+            limit: 10,
+        });
+
+        // Get existing categories and tags
+        const existingCategories = await db.select({ name: categories.name }).from(categories).limit(50);
+        const existingTags = await db.select({ name: tags.name }).from(tags).limit(50);
+
+        const prompt = `Analyze and categorize this content intelligently.
+
+Content:
+Title: ${title}
+Summary: ${summary}
+Type Hint: ${typeHint || 'none'}
+
+User's Existing Categories: ${existingCategories.map(c => c.name).join(', ') || 'none yet'}
+User's Existing Tags: ${existingTags.map(t => t.name).join(', ') || 'none yet'}
+
+${corrections.length > 0 ? `
+User's Past Corrections (learn from these patterns):
+${corrections.map((c: any) =>
+            `AI suggested: ${JSON.stringify(c.aiSuggested)} → User chose: ${JSON.stringify(c.userChose)}`
+        ).join('\n')}
+` : ''}
+
+Instructions:
+1. Assign 3-7 relevant tags (lowercase, hyphenated, reuse existing when appropriate)
+2. Assign 1-3 categories (reuse existing or suggest new if clearly different)
+3. Extract 5-10 keywords
+4. Identify key entities (people, places, organizations, topics)
+5. Determine sentiment if applicable (positive/negative/neutral)
+6. Brief reasoning for your choices
+
+Return ONLY valid JSON:
+{
+  "tags": ["tag-one", "tag-two", "tag-three"],
+  "categories": ["category-one", "category-two"],
+  "keywords": ["keyword1", "keyword2", "keyword3"],
+  "entities": ["Entity One", "Entity Two"],
+  "sentiment": "positive" | "negative" | "neutral" | null,
+  "reasoning": "Brief explanation of categorization"
+}`;
+
+        const response = await openai.chat.completions.create({
+            model: 'gpt-4o-mini',
+            messages: [
+                {
+                    role: 'system',
+                    content: 'You are an expert at content categorization. You learn from user feedback and adapt to their organizational preferences. Always return valid JSON.',
+                },
+                { role: 'user', content: prompt },
+            ],
+            response_format: { type: 'json_object' },
+            temperature: 0.3,
+        });
+
+        const result = JSON.parse(response.choices[0].message.content || '{}');
+
+        return {
+            tags: result.tags || [],
+            categories: result.categories || [],
+            keywords: result.keywords || [],
+            entities: result.entities || [],
+            sentiment: result.sentiment,
+            confidence: 0.7,
+            method: 'llm',
+            reasoning: result.reasoning || 'AI analysis',
+        };
+    } catch (error) {
+        console.error('LLM categorization failed:', error);
+        return fallbackCategorization(title, summary, typeHint);
+    }
+}
+
+// Simple rule-based fallback when OpenAI is unavailable
+function fallbackCategorization(
+    title: string,
+    summary: string,
+    typeHint?: string
+): CategorizationResult {
+    const text = `${title} ${summary}`.toLowerCase();
+    const tags: string[] = [];
+    const categories: string[] = [];
+    const keywords: string[] = [];
+
+    // Extract basic keywords (simple word extraction)
+    const words = text.match(/\b[a-z]{4,}\b/g) || [];
+    const uniqueWords = [...new Set(words)].slice(0, 10);
+    keywords.push(...uniqueWords);
+
+    // Use type hint for categorization
+    if (typeHint) {
+        categories.push(typeHint);
+        tags.push(typeHint);
+    }
+
+    // Basic keyword-based categorization
+    if (text.includes('recipe') || text.includes('cooking') || text.includes('food')) {
+        categories.push('recipes');
+        tags.push('cooking', 'food');
+    }
+    if (text.includes('code') || text.includes('programming') || text.includes('developer')) {
+        categories.push('development');
+        tags.push('programming', 'tech');
+    }
+    if (text.includes('article') || text.includes('read') || text.includes('blog')) {
+        categories.push('articles');
+        tags.push('reading');
+    }
+    if (text.includes('video') || text.includes('watch') || text.includes('youtube')) {
+        categories.push('videos');
+        tags.push('video', 'watch-later');
+    }
+
+    return {
+        tags: [...new Set(tags)],
+        categories: [...new Set(categories.length > 0 ? categories : ['uncategorized'])],
+        keywords,
+        entities: [],
+        sentiment: undefined,
+        confidence: 0.3,
+        method: 'manual',
+        reasoning: 'Basic rule-based categorization (OpenAI not configured)',
+    };
+}
