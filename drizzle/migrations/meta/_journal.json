@@ -8,6 +8,13 @@
       "when": 1763586179841,
       "tag": "0000_legal_forge",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1765045710421,
+      "tag": "0002_add_unique_constraint",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 import Elo from 'elo-rank';
 import { db } from '@/lib/db';
-import { contentItems, rankingComparisons, contentItemsCategories, categories } from '@/lib/db/schema';
+import { contentItems, rankingComparisons, contentItemsCategories, type ContentItemWithRelations } from '@/lib/db/schema';
 import { eq, and, lt, desc, asc, inArray, or, count, countDistinct } from 'drizzle-orm';
 
 export interface Top20Filters {
@@ -59,11 +59,12 @@ export class SwissEloRankingSystem {
      * Refine top 20: Make sure top items have high-confidence rankings
      */
     private async refineTop20(userId: string): Promise<ComparisonTask | null> {
-        // Get current top 20 unconsumed items
+        // Get current top 20 unconsumed, non-archived items
         const topItems = await db.query.contentItems.findMany({
             where: and(
                 eq(contentItems.userId, userId),
-                eq(contentItems.consumed, false)
+                eq(contentItems.consumed, false),
+                eq(contentItems.archived, false)
             ),
             orderBy: [desc(contentItems.eloRating), desc(contentItems.comparisons)],
             limit: 20,
@@ -105,11 +106,12 @@ export class SwissEloRankingSystem {
      * Swiss tournament pairing: Pair items with similar ratings
      */
     private async getNextTournamentPair(userId: string): Promise<ComparisonTask | null> {
-        // Get all items that need more comparisons
+        // Get all non-archived items that need more comparisons
         const items = await db.query.contentItems.findMany({
             where: and(
                 eq(contentItems.userId, userId),
                 eq(contentItems.consumed, false),
+                eq(contentItems.archived, false),
                 lt(contentItems.comparisons, 7) // Need at least 7 comparisons for Swiss
             ),
             orderBy: [asc(contentItems.comparisons), desc(contentItems.createdAt)],
@@ -192,15 +194,19 @@ export class SwissEloRankingSystem {
         const roundNumber = isTop20 ? null : (winner.tournamentRound || 0) + 1;
 
         // Update database in transaction
+        let comparisonId: string | undefined;
+        
         await db.transaction(async (tx) => {
-            // Record comparison
-            await tx.insert(rankingComparisons).values({
+            // Record comparison and get the ID
+            const [inserted] = await tx.insert(rankingComparisons).values({
                 userId,
                 winnerId,
                 loserId,
                 roundNumber,
                 context,
-            });
+            }).returning({ id: rankingComparisons.id });
+            
+            comparisonId = inserted.id;
 
             // Update winner
             await tx
@@ -226,6 +232,7 @@ export class SwissEloRankingSystem {
         });
 
         return {
+            comparisonId: comparisonId!,
             winner: { id: winnerId, oldRating: winner.eloRating, newRating: newWinnerRating },
             loser: { id: loserId, oldRating: loser.eloRating, newRating: newLoserRating },
         };
@@ -257,6 +264,7 @@ export class SwissEloRankingSystem {
                     and(
                         eq(contentItems.userId, userId),
                         eq(contentItems.consumed, false),
+                        eq(contentItems.archived, false),
                         inArray(contentItemsCategories.categoryId, categoryIdsToFilter)
                     )
                 );
@@ -270,6 +278,7 @@ export class SwissEloRankingSystem {
                     where: and(
                         eq(contentItems.userId, userId),
                         eq(contentItems.consumed, false),
+                        eq(contentItems.archived, false),
                         inArray(contentItems.id, itemIds)
                     ),
                     orderBy: [desc(contentItems.eloRating), desc(contentItems.comparisons)],
@@ -281,11 +290,12 @@ export class SwissEloRankingSystem {
                 });
             }
         } else {
-            // No filter, get all items
+            // No filter, get all non-archived items
             topItems = await db.query.contentItems.findMany({
                 where: and(
                     eq(contentItems.userId, userId),
-                    eq(contentItems.consumed, false)
+                    eq(contentItems.consumed, false),
+                    eq(contentItems.archived, false)
                 ),
                 orderBy: [desc(contentItems.eloRating), desc(contentItems.comparisons)],
                 limit: 20,
@@ -317,6 +327,7 @@ export class SwissEloRankingSystem {
                     and(
                         eq(contentItems.userId, userId),
                         eq(contentItems.consumed, false),
+                        eq(contentItems.archived, false),
                         inArray(contentItemsCategories.categoryId, categoryIdsToFilter)
                     )
                 );
@@ -328,7 +339,8 @@ export class SwissEloRankingSystem {
                 .from(contentItems)
                 .where(and(
                     eq(contentItems.userId, userId),
-                    eq(contentItems.consumed, false)
+                    eq(contentItems.consumed, false),
+                    eq(contentItems.archived, false)
                 ));
 
             totalUnconsumed = Number(countResult[0].count);
@@ -389,8 +401,8 @@ export class SwissEloRankingSystem {
 }
 
 interface ComparisonTask {
-    itemA: any;
-    itemB: any;
+    itemA: ContentItemWithRelations;
+    itemB: ContentItemWithRelations;
     context: string;
     priority: 'HIGH' | 'MEDIUM' | 'LOW';
     reason: string;

@@ -30,7 +30,8 @@ export async function searchContent(
             where: and(
                 eq(contentItems.userId, userId),
                 filters?.type ? eq(contentItems.type, filters.type) : undefined,
-                eq(contentItems.consumed, false)
+                eq(contentItems.consumed, false),
+                eq(contentItems.archived, false)
             ),
             orderBy: [desc(contentItems.createdAt)],
             limit: 50,
@@ -45,6 +46,7 @@ export async function searchContent(
     const conditions: SQL[] = [
         eq(contentItems.userId, userId),
         eq(contentItems.consumed, false),
+        eq(contentItems.archived, false),
         sql`${createSearchVector()} @@ ${createSearchQuery(query)}`,
     ];
 
@@ -82,6 +84,7 @@ export async function searchContent(
     const likeConditions: SQL[] = [
         eq(contentItems.userId, userId),
         eq(contentItems.consumed, false),
+        eq(contentItems.archived, false),
         or(
             ilike(contentItems.title, likePattern),
             ilike(contentItems.summary, likePattern),
@@ -133,6 +136,7 @@ export async function fuzzySearch(userId: string, query: string) {
             and(
                 eq(contentItems.userId, userId),
                 eq(contentItems.consumed, false),
+                eq(contentItems.archived, false),
                 or(
                     sql`${contentItems.title} % ${query}`,
                     sql`${contentItems.summary} % ${query}`

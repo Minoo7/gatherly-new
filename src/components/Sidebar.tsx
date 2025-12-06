@@ -10,7 +10,8 @@ import {
     Search,
     Settings,
     PlusCircle,
-    Trash2
+    Trash2,
+    Archive
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -34,6 +35,11 @@ const sidebarItems = [
         title: 'Search',
         href: '/search',
         icon: Search,
+    },
+    {
+        title: 'Recently Deleted',
+        href: '/recently-deleted',
+        icon: Archive,
     },
     {
         title: 'Trash',

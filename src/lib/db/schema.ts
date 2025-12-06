@@ -1,5 +1,5 @@
-import { pgTable, text, integer, real, boolean, timestamp, jsonb, vector, uuid, index, AnyPgColumn } from 'drizzle-orm/pg-core';
-import { relations } from 'drizzle-orm';
+import { pgTable, text, integer, real, boolean, timestamp, jsonb, vector, uuid, index, unique, AnyPgColumn } from 'drizzle-orm/pg-core';
+import { relations, type InferSelectModel, type InferInsertModel } from 'drizzle-orm';
 
 // ============= USER =============
 export const users = pgTable('users', {
@@ -49,6 +49,10 @@ export const contentItems = pgTable('content_items', {
     inTopTier: boolean('in_top_tier').default(false).notNull(), // Cached flag
     topTierSince: timestamp('top_tier_since'),
 
+    // Archived (removed from ranking, visible in Recently Deleted)
+    archived: boolean('archived').default(false).notNull(),
+    archivedAt: timestamp('archived_at'),
+
     // Metadata
     metadata: jsonb('metadata').default({}).notNull(),
 
@@ -67,6 +71,7 @@ export const contentItems = pgTable('content_items', {
     platformIdx: index('content_items_platform_idx').on(table.platformSource, table.platformId),
     embeddingIdx: index('content_items_embedding_idx').using('hnsw', table.embedding.op('vector_cosine_ops')),
     searchIdx: index('content_items_search_idx').using('gin', table.title, table.summary),
+    archivedIdx: index('content_items_archived_idx').on(table.userId, table.archived, table.archivedAt),
 }));
 
 // ============= TAGS =============
@@ -124,6 +129,7 @@ export const contentRelationships = pgTable('content_relationships', {
 }, (table) => ({
     itemAIdx: index('content_relationships_item_a_idx').on(table.itemAId),
     itemBIdx: index('content_relationships_item_b_idx').on(table.itemBId),
+    uniquePair: unique('content_relationships_unique_pair').on(table.itemAId, table.itemBId),
 }));
 
 // ============= RANKING COMPARISONS =============
@@ -219,3 +225,38 @@ export const contentItemsCategoriesRelations = relations(contentItemsCategories,
     contentItem: one(contentItems, { fields: [contentItemsCategories.contentItemId], references: [contentItems.id] }),
     category: one(categories, { fields: [contentItemsCategories.categoryId], references: [categories.id] }),
 }));
+
+// ============= INFERRED TYPES =============
+// Use these types throughout the app for type safety instead of 'any'
+
+export type User = InferSelectModel<typeof users>;
+export type NewUser = InferInsertModel<typeof users>;
+
+export type ContentItem = InferSelectModel<typeof contentItems>;
+export type NewContentItem = InferInsertModel<typeof contentItems>;
+
+export type Tag = InferSelectModel<typeof tags>;
+export type NewTag = InferInsertModel<typeof tags>;
+
+export type Category = InferSelectModel<typeof categories>;
+export type NewCategory = InferInsertModel<typeof categories>;
+
+export type ContentItemTag = InferSelectModel<typeof contentItemsTags>;
+export type ContentItemCategory = InferSelectModel<typeof contentItemsCategories>;
+
+export type ContentRelationship = InferSelectModel<typeof contentRelationships>;
+export type NewContentRelationship = InferInsertModel<typeof contentRelationships>;
+
+export type RankingComparison = InferSelectModel<typeof rankingComparisons>;
+export type NewRankingComparison = InferInsertModel<typeof rankingComparisons>;
+
+export type UserCorrection = InferSelectModel<typeof userCorrections>;
+export type EditHistoryEntry = InferSelectModel<typeof editHistory>;
+export type DeletedItem = InferSelectModel<typeof deletedItems>;
+export type UserPreference = InferSelectModel<typeof userPreferences>;
+
+// Type for ContentItem with loaded relations (tags and categories)
+export type ContentItemWithRelations = ContentItem & {
+    tags: Array<{ tag: Tag }>;
+    categories: Array<{ category: Category }>;
+};

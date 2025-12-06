@@ -79,6 +79,7 @@ export async function GET(req: NextRequest) {
         const conditions = [
             eq(contentItems.userId, userId),
             eq(contentItems.consumed, false),
+            eq(contentItems.archived, false),
         ];
 
         if (type) {

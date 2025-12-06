@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { contentItems, contentRelationships } from '@/lib/db/schema';
-import { sql, eq, and, or, isNotNull, desc } from 'drizzle-orm';
+import { sql, eq, and, isNotNull } from 'drizzle-orm';
 
 export async function findSimilarItems(userId: string, embedding: number[], limit: number = 5) {
     // Use pgvector cosine similarity
@@ -32,31 +32,24 @@ export async function findSimilarItems(userId: string, embedding: number[], limi
 
 export async function linkRelatedItems(itemId: string, similarItems: { id: string; similarity: number }[]) {
     // Create relationships for highly similar items
+    // Uses onConflictDoNothing with the unique constraint on (itemAId, itemBId)
+    // to avoid duplicate check queries - much more efficient
     for (const item of similarItems) {
         if (item.id === itemId) continue;
         if (item.similarity < 0.7) continue; // Only link if similarity is high enough
 
-        // Check if relationship already exists using Drizzle or()
-        const existing = await db.query.contentRelationships.findFirst({
-            where: or(
-                and(
-                    eq(contentRelationships.itemAId, itemId),
-                    eq(contentRelationships.itemBId, item.id)
-                ),
-                and(
-                    eq(contentRelationships.itemAId, item.id),
-                    eq(contentRelationships.itemBId, itemId)
-                )
-            ),
-        });
-
-        if (!existing) {
-            await db.insert(contentRelationships).values({
-                itemAId: itemId,
-                itemBId: item.id,
+        // Insert with conflict handling - skips if relationship already exists
+        // Note: This only catches exact (itemAId, itemBId) matches due to the unique constraint
+        // For bidirectional uniqueness, we normalize the pair order (smaller ID first)
+        const [idA, idB] = itemId < item.id ? [itemId, item.id] : [item.id, itemId];
+        
+        await db.insert(contentRelationships)
+            .values({
+                itemAId: idA,
+                itemBId: idB,
                 relationshipType: 'similar',
                 similarityScore: item.similarity,
-            });
-        }
+            })
+            .onConflictDoNothing();
     }
 }

@@ -1,8 +1,8 @@
 import OpenAI from 'openai';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { db } from '@/lib/db';
-import { contentItems, userCorrections, categories, tags } from '@/lib/db/schema';
-import { sql, eq, desc } from 'drizzle-orm';
+import { contentItems, userCorrections, categories, tags, type Tag, type Category, type UserCorrection } from '@/lib/db/schema';
+import { eq, desc } from 'drizzle-orm';
 import { findSimilarItems } from './similarity';
 import { appConfig } from '@/lib/config';
 
@@ -64,8 +64,8 @@ export async function categorizeContent(input: CategorizationInput): Promise<Cat
 
         if (matchedItem) {
             return {
-                tags: matchedItem.tags.map((t: any) => t.tag.name),
-                categories: matchedItem.categories.map((c: any) => c.category.name),
+                tags: matchedItem.tags.map((t: { tag: Tag }) => t.tag.name),
+                categories: matchedItem.categories.map((c: { category: Category }) => c.category.name),
                 keywords: matchedItem.aiKeywords || [],
                 entities: matchedItem.aiEntities || [],
                 sentiment: matchedItem.aiSentiment || undefined,
@@ -115,7 +115,7 @@ User's Existing Tags: ${existingTags.map(t => t.name).join(', ') || 'none yet'}
 
 ${corrections.length > 0 ? `
 User's Past Corrections (learn from these patterns):
-${corrections.map((c: any) =>
+${corrections.map((c: UserCorrection) =>
             `AI suggested: ${JSON.stringify(c.aiSuggested)} → User chose: ${JSON.stringify(c.userChose)}`
         ).join('\n')}
 ` : ''}
