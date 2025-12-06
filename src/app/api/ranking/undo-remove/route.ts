@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { contentItems } from '@/lib/db/schema';
+import { contentItems, deletedItems, contentItemsTags, contentItemsCategories } from '@/lib/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { z } from 'zod';
 
 const undoRemoveSchema = z.object({
-    contentItemId: z.string().uuid(),
+    deletedItemId: z.string().uuid(),
 });
 
 export async function POST(req: NextRequest) {
@@ -17,43 +17,72 @@ export async function POST(req: NextRequest) {
         }
 
         const body = await req.json();
-        const { contentItemId } = undoRemoveSchema.parse(body);
+        const { deletedItemId } = undoRemoveSchema.parse(body);
 
-        // Verify item exists, belongs to user, and is currently archived
-        const item = await db.query.contentItems.findFirst({
+        // Find by primary key (direct ID lookup)
+        const deletedItem = await db.query.deletedItems.findFirst({
             where: and(
-                eq(contentItems.id, contentItemId),
-                eq(contentItems.userId, userId),
+                eq(deletedItems.id, deletedItemId),
+                eq(deletedItems.userId, userId)
             ),
         });
 
-        if (!item) {
-            // Item may have been permanently deleted due to the 30-item cap
-            return NextResponse.json(
-                { error: 'Item not found. It may have been permanently deleted.' },
-                { status: 404 }
-            );
+        if (!deletedItem) {
+            return NextResponse.json({ error: 'Item not found in trash. It may have been permanently deleted.' }, { status: 404 });
         }
 
-        if (!item.archived) {
-            return NextResponse.json(
-                { error: 'Item is not archived' },
-                { status: 400 }
-            );
+        const originalData = deletedItem.originalData as any;
+        const { tags: _t, categories: _c, ...restData } = originalData;
+        const contentItemData = { ...restData };
+
+        // Convert date strings back to Date objects for Drizzle
+        if (contentItemData.createdAt) contentItemData.createdAt = new Date(contentItemData.createdAt);
+        if (contentItemData.updatedAt) contentItemData.updatedAt = new Date(contentItemData.updatedAt);
+        if (contentItemData.lastCompared) contentItemData.lastCompared = new Date(contentItemData.lastCompared);
+        if (contentItemData.consumedAt) contentItemData.consumedAt = new Date(contentItemData.consumedAt);
+        if (contentItemData.topTierSince) contentItemData.topTierSince = new Date(contentItemData.topTierSince);
+        if (contentItemData.archivedAt) contentItemData.archivedAt = new Date(contentItemData.archivedAt);
+        if (contentItemData.lastSynced) contentItemData.lastSynced = new Date(contentItemData.lastSynced);
+
+        // Restore content item
+        await db.insert(contentItems).values(contentItemData).onConflictDoUpdate({
+            target: contentItems.id,
+            set: contentItemData,
+        });
+
+        // Restore relations (simplified from previous restore route logic)
+        // ... (copying logic from api/trash/[id]/restore/route.ts)
+        const relatedTags = originalData.tags || [];
+        const relatedCategories = originalData.categories || [];
+
+        if (relatedTags.length > 0) {
+            for (const tagRel of relatedTags) {
+                if (tagRel.tagId) {
+                    await db.insert(contentItemsTags).values({
+                        contentItemId: contentItemData.id,
+                        tagId: tagRel.tagId,
+                    }).onConflictDoNothing();
+                }
+            }
         }
 
-        // Restore the item
-        await db
-            .update(contentItems)
-            .set({
-                archived: false,
-                archivedAt: null,
-            })
-            .where(eq(contentItems.id, contentItemId));
+        if (relatedCategories.length > 0) {
+            for (const catRel of relatedCategories) {
+                if (catRel.categoryId) {
+                    await db.insert(contentItemsCategories).values({
+                        contentItemId: contentItemData.id,
+                        categoryId: catRel.categoryId,
+                    }).onConflictDoNothing();
+                }
+            }
+        }
+
+        // Remove from deleted items
+        await db.delete(deletedItems).where(eq(deletedItems.id, deletedItem.id));
 
         return NextResponse.json({
             success: true,
-            contentItemId,
+            contentItemId: contentItemData.id,
         });
     } catch (error) {
         console.error('Error undoing removal:', error);

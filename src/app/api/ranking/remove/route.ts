@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { contentItems } from '@/lib/db/schema';
+import { contentItems, deletedItems } from '@/lib/db/schema';
 import { eq, and, desc, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 
@@ -25,44 +25,47 @@ export async function POST(req: NextRequest) {
                 eq(contentItems.id, contentItemId),
                 eq(contentItems.userId, userId),
             ),
+            with: {
+                tags: { with: { tag: true } },
+                categories: { with: { category: true } },
+            },
         });
 
         if (!item) {
             return NextResponse.json({ error: 'Item not found' }, { status: 404 });
         }
 
-        if (item.archived) {
-            return NextResponse.json({ error: 'Item is already archived' }, { status: 400 });
-        }
+        // Move to trash (save original data)
+        const [deletedItem] = await db.insert(deletedItems).values({
+            userId,
+            originalData: item,
+        }).returning({ id: deletedItems.id });
 
-        // Archive the item
-        await db
-            .update(contentItems)
-            .set({
-                archived: true,
-                archivedAt: new Date(),
-            })
-            .where(eq(contentItems.id, contentItemId));
+        // Delete the content item (cascades will handle related tables)
+        await db.delete(contentItems).where(eq(contentItems.id, contentItemId));
 
-        // Enforce the 30-item cap: find and permanently delete any items beyond 30
-        const extraArchived = await db.query.contentItems.findMany({
-            where: and(
-                eq(contentItems.userId, userId),
-                eq(contentItems.archived, true),
-            ),
-            orderBy: [desc(contentItems.archivedAt)],
-            offset: 30,
+        // Enforce 30-item cap (FIFO)
+        const allDeletedItems = await db.query.deletedItems.findMany({
+            where: eq(deletedItems.userId, userId),
+            orderBy: [desc(deletedItems.deletedAt)],
         });
 
-        if (extraArchived.length > 0) {
-            const idsToDelete = extraArchived.map(i => i.id);
-            await db.delete(contentItems).where(inArray(contentItems.id, idsToDelete));
+        let permanentlyDeletedCount = 0;
+        if (allDeletedItems.length > 30) {
+            // Keep the newest 30, delete the rest
+            const itemsToDelete = allDeletedItems.slice(30);
+            const idsToDelete = itemsToDelete.map(i => i.id);
+            if (idsToDelete.length > 0) {
+                await db.delete(deletedItems).where(inArray(deletedItems.id, idsToDelete));
+                permanentlyDeletedCount = idsToDelete.length;
+            }
         }
 
         return NextResponse.json({
             success: true,
-            contentItemId,
-            permanentlyDeleted: extraArchived.length,
+            contentItemId, // Return original ID to consistent with prev API
+            deletedItemId: deletedItem.id, // Return new trash ID for undo
+            permanentlyDeleted: permanentlyDeletedCount,
         });
     } catch (error) {
         console.error('Error removing item from ranking:', error);

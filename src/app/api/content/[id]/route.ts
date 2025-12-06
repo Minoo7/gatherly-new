@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { contentItems, deletedItems, tags, categories, contentItemsTags, contentItemsCategories } from '@/lib/db/schema';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, desc, inArray } from 'drizzle-orm';
 
 // Helper function to create slug from name
 function slugify(name: string): string {
@@ -240,15 +240,30 @@ export async function DELETE(
         }
 
         // Move to trash (save original data)
-        await db.insert(deletedItems).values({
+        const [deletedItem] = await db.insert(deletedItems).values({
             userId,
             originalData: item,
-        });
+        }).returning({ id: deletedItems.id });
 
         // Delete the content item (cascades will handle related tables)
         await db.delete(contentItems).where(eq(contentItems.id, id));
 
-        return NextResponse.json({ success: true });
+        // Enforce 30-item cap (FIFO)
+        const allDeletedItems = await db.query.deletedItems.findMany({
+            where: eq(deletedItems.userId, userId),
+            orderBy: [desc(deletedItems.deletedAt)],
+        });
+
+        if (allDeletedItems.length > 30) {
+            // Keep the newest 30, delete the rest
+            const itemsToDelete = allDeletedItems.slice(30);
+            const idsToDelete = itemsToDelete.map(i => i.id);
+            if (idsToDelete.length > 0) {
+                await db.delete(deletedItems).where(inArray(deletedItems.id, idsToDelete));
+            }
+        }
+
+        return NextResponse.json({ success: true, deletedItemId: deletedItem.id });
     } catch (error) {
         console.error('Error deleting content:', error);
         return NextResponse.json(

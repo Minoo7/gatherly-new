@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { contentItems } from '@/lib/db/schema';
+import { logContentCreation } from '@/lib/backup/logger';
 import { and, eq } from 'drizzle-orm';
 
 // Define types for the import format
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
             // Insert item
             // Note: We are skipping embedding and AI categorization here to prevent timeouts.
             // These should be handled by a background job or processed lazily.
-            await db.insert(contentItems).values({
+            const [newItem] = await db.insert(contentItems).values({
                 userId,
                 type: contentType,
                 source: 'import', // General source is import
@@ -81,7 +82,9 @@ export async function POST(req: NextRequest) {
                 platformSource: platformSource,
                 createdAt: new Date(item.timestamp), // Use original timestamp
                 consumed: false,
-            });
+            }).returning();
+
+            logContentCreation(newItem);
 
             importedCount++;
         }

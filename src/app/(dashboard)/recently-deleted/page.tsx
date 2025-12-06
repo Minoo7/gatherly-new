@@ -3,52 +3,51 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Archive, RotateCcw, ExternalLink, AlertTriangle } from 'lucide-react';
+import { Trash2, RotateCcw, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { formatDistanceToNow } from 'date-fns';
+import { ContentCard } from '@/components/ContentCard';
 
 export default function RecentlyDeletedPage() {
     const queryClient = useQueryClient();
 
     const { data, isLoading } = useQuery({
-        queryKey: ['recently-deleted'],
+        queryKey: ['trash'],
         queryFn: async () => {
-            const res = await fetch('/api/ranking/recently-deleted');
-            if (!res.ok) throw new Error('Failed to fetch recently deleted items');
+            const res = await fetch('/api/trash');
+            if (!res.ok) throw new Error('Failed to fetch trash');
             return res.json();
         },
     });
 
     const restore = useMutation({
-        mutationFn: async (contentItemId: string) => {
-            const res = await fetch('/api/ranking/undo-remove', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ contentItemId }),
-            });
-            if (!res.ok) {
-                const error = await res.json();
-                throw new Error(error.error || 'Failed to restore');
-            }
+        mutationFn: async (id: string) => {
+            const res = await fetch(`/api/trash/${id}/restore`, { method: 'POST' });
+            if (!res.ok) throw new Error('Failed to restore');
             return res.json();
         },
         onSuccess: () => {
-            toast.success('Item restored to ranking');
-            queryClient.invalidateQueries({ queryKey: ['recently-deleted'] });
+            toast.success('Item restored');
+            queryClient.invalidateQueries({ queryKey: ['trash'] });
             queryClient.invalidateQueries({ queryKey: ['content'] });
-            queryClient.invalidateQueries({ queryKey: ['top-20'] });
-            queryClient.invalidateQueries({ queryKey: ['next-comparison'] });
         },
-        onError: (error: Error) => {
-            toast.error(error.message || 'Failed to restore item');
+    });
+
+    const permanentDelete = useMutation({
+        mutationFn: async (id: string) => {
+            const res = await fetch(`/api/trash/${id}`, { method: 'DELETE' });
+            if (!res.ok) throw new Error('Failed to delete permanently');
+            return res.json();
+        },
+        onSuccess: () => {
+            toast.success('Item permanently deleted');
+            queryClient.invalidateQueries({ queryKey: ['trash'] });
         },
     });
 
     if (isLoading) {
         return (
             <div className="container mx-auto py-8 max-w-4xl">
-                <h1 className="text-3xl font-bold mb-6">Recently Deleted</h1>
+                <h1 className="text-3xl font-bold mb-6">Trash</h1>
                 <div className="flex justify-center py-12">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
                 </div>
@@ -63,100 +62,79 @@ export default function RecentlyDeletedPage() {
             <div className="mb-6">
                 <h1 className="text-3xl font-bold mb-2">Recently Deleted</h1>
                 <p className="text-muted-foreground">
-                    Items removed from ranking. Only the 30 most recent are kept.
+                    Items deleted from ranking or dashboard. Only the 30 most recent are kept.
                 </p>
             </div>
 
-            {/* Info banner */}
-            <Card className="p-4 mb-6 bg-amber-50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800">
-                <div className="flex gap-3 items-start">
-                    <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-500 flex-shrink-0 mt-0.5" />
-                    <div className="text-sm text-amber-800 dark:text-amber-200">
-                        <p className="font-medium mb-1">About Recently Deleted</p>
-                        <p className="text-amber-700 dark:text-amber-300">
-                            When you remove an item from ranking, it&apos;s moved here. Only the 30 most recently 
-                            deleted items are preserved. When you remove a 31st item, the oldest one is 
-                            <strong> permanently deleted</strong> and cannot be recovered.
-                        </p>
-                    </div>
-                </div>
-            </Card>
-
             {items.length === 0 ? (
                 <Card className="p-12 text-center">
-                    <Archive className="w-12 h-12 mx-auto mb-3 opacity-50 text-muted-foreground" />
+                    <Trash2 className="w-12 h-12 mx-auto mb-3 opacity-50 text-muted-foreground" />
                     <p className="text-muted-foreground">No recently deleted items</p>
-                    <p className="text-sm text-muted-foreground mt-1">
-                        Items you remove from ranking will appear here
-                    </p>
                 </Card>
             ) : (
                 <div className="space-y-3">
-                    <div className="flex items-center justify-between text-sm text-muted-foreground mb-2">
-                        <span>{items.length} item{items.length !== 1 ? 's' : ''}</span>
-                        <span>{30 - items.length} slot{30 - items.length !== 1 ? 's' : ''} remaining</span>
-                    </div>
-
                     {items.map((item: any) => (
-                        <Card key={item.id} className="p-4">
-                            <div className="flex items-start gap-4">
-                                {item.thumbnailUrl && (
-                                    <img
-                                        src={item.thumbnailUrl}
-                                        alt=""
-                                        className="w-16 h-16 object-cover rounded flex-shrink-0"
-                                    />
-                                )}
-                                <div className="flex-1 min-w-0">
-                                    <div className="flex items-start gap-2 mb-1">
-                                        <h3 className="font-semibold text-base line-clamp-1 flex-1">
-                                            {item.title}
-                                        </h3>
-                                        <Badge variant="secondary" className="flex-shrink-0">
-                                            {item.type}
-                                        </Badge>
-                                    </div>
-                                    <p className="text-sm text-muted-foreground line-clamp-2 mb-2">
-                                        {item.summary}
-                                    </p>
-                                    <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                                        <span>
-                                            Removed {item.archivedAt 
-                                                ? formatDistanceToNow(new Date(item.archivedAt), { addSuffix: true })
-                                                : 'recently'
-                                            }
-                                        </span>
-                                        {item.categories?.length > 0 && (
-                                            <span>
-                                                {item.categories.map((c: any) => c.category?.name).filter(Boolean).join(', ')}
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-                                <div className="flex gap-2 flex-shrink-0">
-                                    {item.url && (
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            asChild
-                                        >
-                                            <a href={item.url} target="_blank" rel="noopener noreferrer">
-                                                <ExternalLink className="w-4 h-4" />
-                                            </a>
-                                        </Button>
-                                    )}
+                        <ContentCard
+                            key={item.id}
+                            item={{
+                                ...item.originalData,
+                                id: item.id, // Use the trash item ID for keys/actions where appropriate, but display original data
+                                createdAt: item.deletedAt, // Show deletion date as the "created/added" date context in the card or handle via custom rendering if needed. 
+                                // Actually ContentCard shows createdAt as "Added {date}". For trash, "Deleted {date}" would be better.
+                                // But ContentCard structure is rigid. Let's see. 
+                                // We can use the 'actions' slot for buttons.
+                                // The card content (title, summary, type, img) comes from originalData.
+                            }}
+                            // We construct a specific item object for display
+                            // item.originalData has { id, title, summary, type, ... }
+                            // We want to pass that to ContentCard. 
+
+                            // But wait, the ID in ContentCard actions (onDelete) returns the item ID.
+                            // Here 'restore' and 'permanentDelete' need the TRASH item ID (item.id), not item.originalData.id.
+
+                            // Let's pass item.originalData mixed with item.id to ensure the card displays correctly
+                            // but we handle actions manually via the 'actions' prop to control the IDs.
+
+                            // Actually, let's just use the 'actions' prop for the buttons and pass the display data.
+
+                            showCategories={true}
+                            showTags={true}
+                            showElo={false}
+                            showComparisons={false}
+                            showCreatedAt={false} // We will manually show "Deleted at" if we want, or rely on the item.createdAt hack.
+                            // Let's hide standard createdAt and maybe show deletedAt in the summary or invalid fields? 
+                            // ContentCard doesn't have a "subtitle" slot other than summary.
+
+                            actions={
+                                <div className="flex flex-col gap-1 flex-shrink-0">
                                     <Button
-                                        variant="default"
+                                        variant="outline"
                                         size="sm"
                                         onClick={() => restore.mutate(item.id)}
                                         disabled={restore.isPending}
+                                        title="Restore"
                                     >
-                                        <RotateCcw className="w-4 h-4 mr-2" />
-                                        Restore
+                                        <RotateCcw className="w-4 h-4" />
                                     </Button>
+                                    <Button
+                                        variant="destructive"
+                                        size="sm"
+                                        onClick={() => {
+                                            if (confirm('Permanently delete this item?')) {
+                                                permanentDelete.mutate(item.id);
+                                            }
+                                        }}
+                                        disabled={permanentDelete.isPending}
+                                        title="Delete Permanently"
+                                    >
+                                        <Trash2 className="w-4 h-4" />
+                                    </Button>
+                                    <div className="text-xs text-muted-foreground text-center mt-1">
+                                        {new Date(item.deletedAt).toLocaleDateString()}
+                                    </div>
                                 </div>
-                            </div>
-                        </Card>
+                            }
+                        />
                     ))}
                 </div>
             )}

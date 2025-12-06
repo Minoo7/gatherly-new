@@ -55,6 +55,22 @@ export function ContentList() {
         }
     };
 
+    const undoMoveToTrash = async (deletedItemId: string) => {
+        try {
+            const res = await fetch(`/api/trash/${deletedItemId}/restore`, {
+                method: 'POST',
+            });
+
+            if (!res.ok) throw new Error('Failed to restore');
+
+            toast.success('Restored from trash');
+            queryClient.invalidateQueries({ queryKey: ['content'] });
+            queryClient.invalidateQueries({ queryKey: ['trash'] });
+        } catch (error) {
+            toast.error('Failed to restore item');
+        }
+    };
+
     const moveToTrash = async (id: string) => {
         try {
             const res = await fetch(`/api/content/${id}`, {
@@ -63,8 +79,16 @@ export function ContentList() {
 
             if (!res.ok) throw new Error('Failed to delete');
 
-            toast.success('Moved to trash');
+            const data = await res.json();
+
+            toast.success('Moved to trash', {
+                action: data.deletedItemId ? {
+                    label: 'Undo',
+                    onClick: () => undoMoveToTrash(data.deletedItemId),
+                } : undefined,
+            });
             queryClient.invalidateQueries({ queryKey: ['content'] });
+            queryClient.invalidateQueries({ queryKey: ['trash'] });
         } catch (error) {
             toast.error('Failed to delete');
         }

@@ -39,11 +39,6 @@ const sidebarItems = [
     {
         title: 'Recently Deleted',
         href: '/recently-deleted',
-        icon: Archive,
-    },
-    {
-        title: 'Trash',
-        href: '/trash',
         icon: Trash2,
     },
 ];

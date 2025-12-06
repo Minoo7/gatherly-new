@@ -4,6 +4,7 @@ import { createPendingContent, processContentAsync } from '@/lib/content/process
 import { detectContentType } from '@/lib/content/detector';
 import { db } from '@/lib/db';
 import { contentItems } from '@/lib/db/schema';
+import { logContentCreation } from '@/lib/backup/logger';
 import { and, eq, desc, or, ne } from 'drizzle-orm';
 
 export async function POST(req: NextRequest) {
@@ -37,6 +38,9 @@ export async function POST(req: NextRequest) {
 
         // Create item immediately with pending status
         const item = await createPendingContent(input);
+
+        // Log content creation for backup (fire-and-forget)
+        logContentCreation(item);
 
         // Start background processing (fire-and-forget)
         // Note: In production, you'd use a proper queue (Upstash, Bull, etc.)

@@ -23,7 +23,7 @@ type UndoAction =
     }
     | {
         type: 'remove';
-        contentItemId: string;
+        deletedItemId: string;
         itemTitle: string;
     };
 
@@ -93,7 +93,7 @@ export function RankingInterface() {
         onSuccess: (data) => {
             pushUndo({
                 type: 'remove',
-                contentItemId: data.contentItemId,
+                deletedItemId: data.deletedItemId,
                 itemTitle: data.itemTitle,
             });
             toast.success('Item removed from ranking');
@@ -138,7 +138,7 @@ export function RankingInterface() {
             const res = await fetch('/api/ranking/undo-remove', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ contentItemId: action.contentItemId }),
+                body: JSON.stringify({ deletedItemId: action.deletedItemId }),
             });
             if (!res.ok) {
                 const error = await res.json();
