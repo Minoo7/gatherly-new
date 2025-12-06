@@ -1,9 +1,39 @@
 import Elo from 'elo-rank';
 import { db } from '@/lib/db';
-import { contentItems, rankingComparisons } from '@/lib/db/schema';
-import { eq, and, lt, desc, asc, sql, inArray } from 'drizzle-orm';
+import { contentItems, rankingComparisons, contentItemsCategories, categories } from '@/lib/db/schema';
+import { eq, and, lt, desc, asc, inArray, or, count, countDistinct } from 'drizzle-orm';
+
+export interface Top20Filters {
+    categoryIds?: string[];
+    includeSubcategories?: boolean;
+}
 
 const elo = new Elo(32); // K-factor for ELO rating
+
+/**
+ * Get all descendant category IDs for given parent categories
+ * Walks the tree in JavaScript instead of using recursive CTE
+ */
+async function getSubcategoryIds(parentIds: string[]): Promise<string[]> {
+    // Fetch all categories once
+    const allCategories = await db.query.categories.findMany();
+
+    const result = new Set<string>(parentIds);
+    const toProcess = [...parentIds];
+
+    while (toProcess.length > 0) {
+        const currentId = toProcess.pop()!;
+        // Find children of current category
+        for (const cat of allCategories) {
+            if (cat.parentId === currentId && !result.has(cat.id)) {
+                result.add(cat.id);
+                toProcess.push(cat.id);
+            }
+        }
+    }
+
+    return Array.from(result);
+}
 
 export class SwissEloRankingSystem {
     /**
@@ -37,6 +67,10 @@ export class SwissEloRankingSystem {
             ),
             orderBy: [desc(contentItems.eloRating), desc(contentItems.comparisons)],
             limit: 20,
+            with: {
+                tags: { with: { tag: true } },
+                categories: { with: { category: true } },
+            },
         });
 
         if (topItems.length < 2) return null;
@@ -79,6 +113,10 @@ export class SwissEloRankingSystem {
                 lt(contentItems.comparisons, 7) // Need at least 7 comparisons for Swiss
             ),
             orderBy: [asc(contentItems.comparisons), desc(contentItems.createdAt)],
+            with: {
+                tags: { with: { tag: true } },
+                categories: { with: { category: true } },
+            },
         });
 
         if (items.length < 2) return null;
@@ -194,36 +232,113 @@ export class SwissEloRankingSystem {
     }
 
     /**
-     * Get the top 20 working set
+     * Get the top 20 working set, optionally filtered by categories
      */
-    async getTop20(userId: string) {
-        const topItems = await db.query.contentItems.findMany({
-            where: and(
-                eq(contentItems.userId, userId),
-                eq(contentItems.consumed, false)
-            ),
-            orderBy: [desc(contentItems.eloRating), desc(contentItems.comparisons)],
-            limit: 20,
-            with: {
-                tags: { with: { tag: true } },
-                categories: { with: { category: true } },
-            },
-        });
+    async getTop20(userId: string, filters?: Top20Filters) {
+        let topItems: Awaited<ReturnType<typeof db.query.contentItems.findMany>>;
+
+        if (filters?.categoryIds && filters.categoryIds.length > 0) {
+            // Get category IDs to filter by, including subcategories if requested
+            let categoryIdsToFilter = [...filters.categoryIds];
+
+            if (filters.includeSubcategories) {
+                categoryIdsToFilter = await getSubcategoryIds(filters.categoryIds);
+            }
+
+            // Get item IDs that belong to these categories using Drizzle joins
+            const filteredItems = await db
+                .selectDistinct({ id: contentItems.id })
+                .from(contentItems)
+                .innerJoin(
+                    contentItemsCategories,
+                    eq(contentItems.id, contentItemsCategories.contentItemId)
+                )
+                .where(
+                    and(
+                        eq(contentItems.userId, userId),
+                        eq(contentItems.consumed, false),
+                        inArray(contentItemsCategories.categoryId, categoryIdsToFilter)
+                    )
+                );
+
+            const itemIds = filteredItems.map(r => r.id);
+
+            if (itemIds.length === 0) {
+                topItems = [];
+            } else {
+                topItems = await db.query.contentItems.findMany({
+                    where: and(
+                        eq(contentItems.userId, userId),
+                        eq(contentItems.consumed, false),
+                        inArray(contentItems.id, itemIds)
+                    ),
+                    orderBy: [desc(contentItems.eloRating), desc(contentItems.comparisons)],
+                    limit: 20,
+                    with: {
+                        tags: { with: { tag: true } },
+                        categories: { with: { category: true } },
+                    },
+                });
+            }
+        } else {
+            // No filter, get all items
+            topItems = await db.query.contentItems.findMany({
+                where: and(
+                    eq(contentItems.userId, userId),
+                    eq(contentItems.consumed, false)
+                ),
+                orderBy: [desc(contentItems.eloRating), desc(contentItems.comparisons)],
+                limit: 20,
+                with: {
+                    tags: { with: { tag: true } },
+                    categories: { with: { category: true } },
+                },
+            });
+        }
 
         const needsRefinement = topItems.filter(item => item.comparisons < 10).length > 0;
 
-        const totalUnconsumed = await db
-            .select({ count: sql<number>`count(*)` })
-            .from(contentItems)
-            .where(and(
-                eq(contentItems.userId, userId),
-                eq(contentItems.consumed, false)
-            ));
+        // Get total count (with same filter if applied)
+        let totalUnconsumed: number;
+        if (filters?.categoryIds && filters.categoryIds.length > 0) {
+            let categoryIdsToFilter = [...filters.categoryIds];
+            if (filters.includeSubcategories) {
+                categoryIdsToFilter = await getSubcategoryIds(filters.categoryIds);
+            }
+
+            const countResult = await db
+                .select({ count: countDistinct(contentItems.id) })
+                .from(contentItems)
+                .innerJoin(
+                    contentItemsCategories,
+                    eq(contentItems.id, contentItemsCategories.contentItemId)
+                )
+                .where(
+                    and(
+                        eq(contentItems.userId, userId),
+                        eq(contentItems.consumed, false),
+                        inArray(contentItemsCategories.categoryId, categoryIdsToFilter)
+                    )
+                );
+
+            totalUnconsumed = Number(countResult[0].count);
+        } else {
+            const countResult = await db
+                .select({ count: count() })
+                .from(contentItems)
+                .where(and(
+                    eq(contentItems.userId, userId),
+                    eq(contentItems.consumed, false)
+                ));
+
+            totalUnconsumed = Number(countResult[0].count);
+        }
 
         return {
             items: topItems,
             needsRefinement,
-            totalUnconsumed: Number(totalUnconsumed[0].count),
+            totalUnconsumed,
+            activeFilters: filters,
         };
     }
 
@@ -257,10 +372,16 @@ export class SwissEloRankingSystem {
      */
     private async haveBeenCompared(itemAId: string, itemBId: string): Promise<boolean> {
         const comparison = await db.query.rankingComparisons.findFirst({
-            where: sql`
-        (winner_id = ${itemAId} AND loser_id = ${itemBId})
-        OR (winner_id = ${itemBId} AND loser_id = ${itemAId})
-      `,
+            where: or(
+                and(
+                    eq(rankingComparisons.winnerId, itemAId),
+                    eq(rankingComparisons.loserId, itemBId)
+                ),
+                and(
+                    eq(rankingComparisons.winnerId, itemBId),
+                    eq(rankingComparisons.loserId, itemAId)
+                )
+            ),
         });
 
         return !!comparison;

@@ -1,21 +1,37 @@
-
+import { Suspense } from 'react';
 import { getUserId } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Check, TrendingUp, ExternalLink } from 'lucide-react';
 import Link from 'next/link';
-import { rankingSystem } from '@/lib/ranking/swiss-elo';
+import { rankingSystem, Top20Filters } from '@/lib/ranking/swiss-elo';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
+import { ContentCard } from '@/components/ContentCard';
+import { CategoryFilter } from '@/components/CategoryFilter';
 
 export const dynamic = 'force-dynamic';
 
-export default async function Top20Page() {
+interface PageProps {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}
+
+export default async function Top20Page({ searchParams }: PageProps) {
     const userId = await getUserId();
     if (!userId) redirect('/login');
 
-    const workingSet = await rankingSystem.getTop20(userId);
+    const params = await searchParams;
+    const categoryId = typeof params.category === 'string' ? params.category : undefined;
+    const includeSubcategories = params.includeSubcategories !== 'false';
+
+    const filters: Top20Filters = {};
+    if (categoryId) {
+        filters.categoryIds = [categoryId];
+        filters.includeSubcategories = includeSubcategories;
+    }
+
+    const workingSet = await rankingSystem.getTop20(userId, filters);
 
     return (
         <div className="container mx-auto py-8 max-w-4xl space-y-6">
@@ -37,14 +53,23 @@ export default async function Top20Page() {
                 )}
             </div>
 
+            {/* Category Filter */}
+            <Suspense fallback={<div className="h-10 animate-pulse bg-muted rounded" />}>
+                <CategoryFilter />
+            </Suspense>
+
             {/* Stats */}
             <div className="grid grid-cols-3 gap-4">
                 <Card className="p-4">
-                    <div className="text-sm text-muted-foreground mb-1">Top 20</div>
+                    <div className="text-sm text-muted-foreground mb-1">
+                        {categoryId ? 'Filtered Top 20' : 'Top 20'}
+                    </div>
                     <div className="text-2xl font-bold">{workingSet.items.length}</div>
                 </Card>
                 <Card className="p-4">
-                    <div className="text-sm text-muted-foreground mb-1">Total Saved</div>
+                    <div className="text-sm text-muted-foreground mb-1">
+                        {categoryId ? 'In Category' : 'Total Saved'}
+                    </div>
                     <div className="text-2xl font-bold">{workingSet.totalUnconsumed}</div>
                 </Card>
                 <Card className="p-4">
@@ -62,63 +87,26 @@ export default async function Top20Page() {
             {/* Top 20 List */}
             <div className="space-y-3">
                 {workingSet.items.map((item, index) => (
-                    <Card key={item.id} className="p-4 hover:shadow-md transition-shadow">
-                        <div className="flex items-start gap-4">
-                            {/* Rank Number */}
-                            <div className="flex-shrink-0 w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center">
-                                <span className="text-xl font-bold text-primary">
-                                    #{index + 1}
-                                </span>
-                            </div>
-
-                            {/* Thumbnail */}
-                            {item.thumbnailUrl && (
-                                <div className="flex-shrink-0 w-24 h-24 rounded-lg overflow-hidden bg-muted">
-                                    <img
-                                        src={item.thumbnailUrl}
-                                        alt={item.title}
-                                        className="w-full h-full object-cover"
-                                    />
-                                </div>
-                            )}
-
-                            {/* Content */}
-                            <div className="flex-1 min-w-0">
-                                <div className="flex items-start gap-2 mb-2">
-                                    <Badge variant="outline" className="flex-shrink-0">
-                                        {item.type}
-                                    </Badge>
-                                    <h3 className="font-semibold text-lg line-clamp-1">{item.title}</h3>
-                                </div>
-                                <p className="text-sm text-muted-foreground line-clamp-2 mb-3">
-                                    {item.summary}
-                                </p>
-                                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                    <span>ELO: {Math.round(item.eloRating)}</span>
-                                    <span>•</span>
-                                    <span>{item.comparisons} comparisons</span>
-                                    {item.comparisons < 10 && (
-                                        <>
-                                            <span>•</span>
-                                            <Badge variant="secondary" className="text-xs">
-                                                Low confidence
-                                            </Badge>
-                                        </>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Actions */}
+                    <ContentCard
+                        key={item.id}
+                        item={item}
+                        rank={index + 1}
+                        showCategories={true}
+                        showTags={true}
+                        showElo={false}
+                        showComparisons={true}
+                        showCreatedAt={false}
+                        actions={
                             <div className="flex flex-col gap-2 flex-shrink-0">
                                 {item.url && (
-                                    <Button size="sm" variant="default" asChild>
+                                    <Button key="open-button" size="sm" variant="default" asChild>
                                         <a href={item.url} target="_blank" rel="noopener noreferrer">
                                             <ExternalLink className="w-4 h-4 mr-2" />
                                             Open
                                         </a>
                                     </Button>
                                 )}
-                                <form action={async () => {
+                                <form key="done-form" action={async () => {
                                     'use server';
                                     await rankingSystem.markConsumed(item.id, userId);
                                     revalidatePath('/top-20');
@@ -129,19 +117,23 @@ export default async function Top20Page() {
                                     </Button>
                                 </form>
                             </div>
-                        </div>
-                    </Card>
+                        }
+                    />
                 ))}
             </div>
 
             {workingSet.items.length === 0 && (
                 <Card className="p-12 text-center">
                     <p className="text-muted-foreground mb-4">
-                        No items to prioritize yet. Add some content to get started!
+                        {categoryId
+                            ? 'No items found in this category.'
+                            : 'No items to prioritize yet. Add some content to get started!'}
                     </p>
-                    <Button asChild>
-                        <Link href="/">Add Content</Link>
-                    </Button>
+                    {!categoryId && (
+                        <Button asChild>
+                            <Link href="/">Add Content</Link>
+                        </Button>
+                    )}
                 </Card>
             )}
         </div>

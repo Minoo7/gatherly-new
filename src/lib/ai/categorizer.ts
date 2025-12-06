@@ -1,15 +1,19 @@
 import OpenAI from 'openai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { db } from '@/lib/db';
 import { contentItems, userCorrections, categories, tags } from '@/lib/db/schema';
 import { sql, eq, desc } from 'drizzle-orm';
 import { findSimilarItems } from './similarity';
 import { appConfig } from '@/lib/config';
 
-// Only create OpenAI client if API key is configured
+// Initialize AI clients
 let openai: OpenAI | null = null;
+let gemini: GoogleGenerativeAI | null = null;
 
-if (appConfig.ai.openaiApiKey) {
+if (appConfig.ai.provider === 'openai' && appConfig.ai.openaiApiKey) {
     openai = new OpenAI({ apiKey: appConfig.ai.openaiApiKey });
+} else if (appConfig.ai.provider === 'gemini' && appConfig.ai.geminiApiKey) {
+    gemini = new GoogleGenerativeAI(appConfig.ai.geminiApiKey);
 }
 
 interface CategorizationInput {
@@ -82,8 +86,8 @@ async function categorizeWithLLM(
     summary: string,
     typeHint?: string
 ): Promise<CategorizationResult> {
-    // If OpenAI is not configured, use basic fallback
-    if (!openai) {
+    // If AI is not configured, use basic fallback
+    if (!appConfig.ai.isConfigured) {
         return fallbackCategorization(title, summary, typeHint);
     }
 
@@ -134,20 +138,34 @@ Return ONLY valid JSON:
   "reasoning": "Brief explanation of categorization"
 }`;
 
-        const response = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
-            messages: [
-                {
-                    role: 'system',
-                    content: 'You are an expert at content categorization. You learn from user feedback and adapt to their organizational preferences. Always return valid JSON.',
-                },
-                { role: 'user', content: prompt },
-            ],
-            response_format: { type: 'json_object' },
-            temperature: 0.3,
-        });
+        let result: any;
 
-        const result = JSON.parse(response.choices[0].message.content || '{}');
+        if (appConfig.ai.provider === 'openai' && openai) {
+            const response = await openai.chat.completions.create({
+                model: 'gpt-4o-mini',
+                messages: [
+                    {
+                        role: 'system',
+                        content: 'You are an expert at content categorization. You learn from user feedback and adapt to their organizational preferences. Always return valid JSON.',
+                    },
+                    { role: 'user', content: prompt },
+                ],
+                response_format: { type: 'json_object' },
+                temperature: 0.3,
+            });
+            result = JSON.parse(response.choices[0].message.content || '{}');
+
+        } else if (appConfig.ai.provider === 'gemini' && gemini) {
+            const model = gemini.getGenerativeModel({ model: 'gemini-2.5-flash-preview-05-20' });
+            const resultGemini = await model.generateContent(prompt + "\n\nIMPORTANT: Return ONLY raw JSON without markdown formatting.");
+            const responseText = resultGemini.response.text();
+
+            // Clean up markdown code blocks if present
+            const cleanJson = responseText.replace(/```json\n?|\n?```/g, '').trim();
+            result = JSON.parse(cleanJson);
+        } else {
+            throw new Error('Selected AI provider is not initialized');
+        }
 
         return {
             tags: result.tags || [],

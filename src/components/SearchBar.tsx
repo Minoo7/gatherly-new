@@ -11,10 +11,18 @@ export function SearchBar() {
     const searchParams = useSearchParams();
     const [query, setQuery] = useState(searchParams.get('q') || '');
 
+    // Sync query state with URL when it changes
+    useEffect(() => {
+        setQuery(searchParams.get('q') || '');
+    }, [searchParams]);
+
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();
         if (query.trim()) {
             router.push(`/search?q=${encodeURIComponent(query)}`);
+        } else {
+            // Clear search results by navigating to search page without query
+            router.push('/search');
         }
     };
 

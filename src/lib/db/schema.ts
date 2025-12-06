@@ -21,6 +21,10 @@ export const contentItems = pgTable('content_items', {
     source: text('source').notNull(), // 'manual' | 'bookmarklet' | 'import' | 'youtube' | 'reddit' | etc.
     title: text('title').notNull(),
     summary: text('summary').notNull(),
+
+    // Processing status for background jobs
+    processingStatus: text('processing_status').default('complete').notNull(), // 'pending' | 'scraping' | 'embedding' | 'categorizing' | 'complete' | 'error'
+    processingError: text('processing_error'),
     rawContent: text('raw_content'),
     url: text('url'),
     thumbnailUrl: text('thumbnail_url'),

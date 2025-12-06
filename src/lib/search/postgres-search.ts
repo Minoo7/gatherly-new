@@ -1,6 +1,17 @@
 import { db } from '@/lib/db';
 import { contentItems } from '@/lib/db/schema';
-import { eq, and, sql, or, desc } from 'drizzle-orm';
+import { eq, and, or, desc, ilike, SQL } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
+
+// PostgreSQL full-text search helper - creates tsvector from content fields
+function createSearchVector() {
+    return sql`to_tsvector('english', ${contentItems.title} || ' ' || ${contentItems.summary} || ' ' || COALESCE(${contentItems.rawContent}, ''))`;
+}
+
+// PostgreSQL full-text search helper - creates tsquery from user input
+function createSearchQuery(query: string) {
+    return sql`plainto_tsquery('english', ${query})`;
+}
 
 export async function searchContent(
     userId: string,
@@ -30,74 +41,108 @@ export async function searchContent(
         });
     }
 
-    // Full-text search with ranking
-    // Note: plainto_tsquery is good for simple queries.
-    const results = await db.execute(sql`
-    SELECT 
-      ci.id,
-      ci.title,
-      ci.summary,
-      ci.type,
-      ci.url,
-      ci.thumbnail_url as "thumbnailUrl",
-      ci.elo_rating as "eloRating",
-      ci.comparisons,
-      ts_rank(
-        to_tsvector('english', ci.title || ' ' || ci.summary || ' ' || COALESCE(ci.raw_content, '')),
-        plainto_tsquery('english', ${query})
-      ) as rank
-    FROM content_items ci
-    WHERE 
-      ci.user_id = ${userId}
-      AND ci.consumed = false
-      AND to_tsvector('english', ci.title || ' ' || ci.summary || ' ' || COALESCE(ci.raw_content, ''))
-          @@ plainto_tsquery('english', ${query})
-      ${filters?.type ? sql`AND ci.type = ${filters.type}` : sql``}
-    ORDER BY rank DESC
-    LIMIT 50
-  `);
+    // Build conditions
+    const conditions: SQL[] = [
+        eq(contentItems.userId, userId),
+        eq(contentItems.consumed, false),
+        sql`${createSearchVector()} @@ ${createSearchQuery(query)}`,
+    ];
 
-    // We need to fetch tags/categories for these results manually or via a second query if needed.
-    // For MVP, let's just return the basic info.
-    // Or we can map IDs and fetch details.
+    if (filters?.type) {
+        conditions.push(eq(contentItems.type, filters.type));
+    }
 
-    return results.map((row: any) => ({
-        ...row,
-        // Map snake_case to camelCase if needed, though Drizzle usually handles this.
-        // Since we used raw SQL, we get raw column names unless aliased.
-        // I aliased thumbnailUrl and eloRating above.
-    }));
+    // Try full-text search using Drizzle with sql expressions
+    const ftsResults = await db
+        .select({
+            id: contentItems.id,
+            title: contentItems.title,
+            summary: contentItems.summary,
+            type: contentItems.type,
+            url: contentItems.url,
+            thumbnailUrl: contentItems.thumbnailUrl,
+            eloRating: contentItems.eloRating,
+            comparisons: contentItems.comparisons,
+            rank: sql<number>`ts_rank(${createSearchVector()}, ${createSearchQuery(query)})`.as('rank'),
+        })
+        .from(contentItems)
+        .where(and(...conditions))
+        .orderBy(desc(sql`ts_rank(${createSearchVector()}, ${createSearchQuery(query)})`))
+        .limit(50);
+
+    // If full-text search found results, return them
+    if (ftsResults.length > 0) {
+        return ftsResults;
+    }
+
+    // Fallback to ILIKE search for stop words and short queries
+    console.log(`[SEARCH] Full-text search returned 0 results, falling back to ILIKE search`);
+    const likePattern = `%${query}%`;
+
+    const likeConditions: SQL[] = [
+        eq(contentItems.userId, userId),
+        eq(contentItems.consumed, false),
+        or(
+            ilike(contentItems.title, likePattern),
+            ilike(contentItems.summary, likePattern),
+            sql`${contentItems.rawContent} ILIKE ${likePattern}`
+        )!,
+    ];
+
+    if (filters?.type) {
+        likeConditions.push(eq(contentItems.type, filters.type));
+    }
+
+    const likeResults = await db
+        .select({
+            id: contentItems.id,
+            title: contentItems.title,
+            summary: contentItems.summary,
+            type: contentItems.type,
+            url: contentItems.url,
+            thumbnailUrl: contentItems.thumbnailUrl,
+            eloRating: contentItems.eloRating,
+            comparisons: contentItems.comparisons,
+        })
+        .from(contentItems)
+        .where(and(...likeConditions))
+        .orderBy(desc(contentItems.createdAt))
+        .limit(50);
+
+    return likeResults;
 }
 
 export async function fuzzySearch(userId: string, query: string) {
     // Fuzzy search using pg_trgm trigram similarity
-    const results = await db.execute(sql`
-    SELECT 
-      ci.id,
-      ci.title,
-      ci.summary,
-      ci.type,
-      ci.url,
-      ci.thumbnail_url as "thumbnailUrl",
-      ci.elo_rating as "eloRating",
-      ci.comparisons,
-      similarity(title, ${query}) as title_similarity,
-      similarity(summary, ${query}) as summary_similarity
-    FROM content_items ci
-    WHERE 
-      user_id = ${userId}
-      AND consumed = false
-      AND (
-        title % ${query}
-        OR summary % ${query}
-      )
-    ORDER BY 
-      GREATEST(
-        similarity(title, ${query}),
-        similarity(summary, ${query})
-      ) DESC
-    LIMIT 50
-  `);
+    // Note: This requires pg_trgm extension and uses PostgreSQL-specific operators
+    const results = await db
+        .select({
+            id: contentItems.id,
+            title: contentItems.title,
+            summary: contentItems.summary,
+            type: contentItems.type,
+            url: contentItems.url,
+            thumbnailUrl: contentItems.thumbnailUrl,
+            eloRating: contentItems.eloRating,
+            comparisons: contentItems.comparisons,
+            titleSimilarity: sql<number>`similarity(${contentItems.title}, ${query})`.as('title_similarity'),
+            summarySimilarity: sql<number>`similarity(${contentItems.summary}, ${query})`.as('summary_similarity'),
+        })
+        .from(contentItems)
+        .where(
+            and(
+                eq(contentItems.userId, userId),
+                eq(contentItems.consumed, false),
+                or(
+                    sql`${contentItems.title} % ${query}`,
+                    sql`${contentItems.summary} % ${query}`
+                )
+            )
+        )
+        .orderBy(
+            desc(sql`GREATEST(similarity(${contentItems.title}, ${query}), similarity(${contentItems.summary}, ${query}))`)
+        )
+        .limit(50);
 
     return results;
 }

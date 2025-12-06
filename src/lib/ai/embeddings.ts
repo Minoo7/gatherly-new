@@ -1,11 +1,15 @@
 import OpenAI from 'openai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { appConfig, getFeatureError } from '@/lib/config';
 
-// Only create OpenAI client if API key is configured
+// Initialize AI clients
 let openai: OpenAI | null = null;
+let gemini: GoogleGenerativeAI | null = null;
 
-if (appConfig.ai.openaiApiKey) {
+if (appConfig.ai.provider === 'openai' && appConfig.ai.openaiApiKey) {
     openai = new OpenAI({ apiKey: appConfig.ai.openaiApiKey });
+} else if (appConfig.ai.provider === 'gemini' && appConfig.ai.geminiApiKey) {
+    gemini = new GoogleGenerativeAI(appConfig.ai.geminiApiKey);
 }
 
 export class EmbeddingError extends Error {
@@ -18,12 +22,12 @@ export class EmbeddingError extends Error {
 export async function generateEmbedding(text: string): Promise<number[]> {
     if (!text) return [];
 
-    // Check if OpenAI is configured
-    if (!openai) {
+    // Check if AI is configured
+    if (!appConfig.ai.isConfigured) {
         const errorMessage = getFeatureError('ai');
         throw new EmbeddingError(
-            'OpenAI API key not configured',
-            errorMessage || 'Please set OPENAI_API_KEY in your .env file'
+            'AI provider not configured',
+            errorMessage || 'Please set OPENAI_API_KEY or GEMINI_API_KEY in your .env file'
         );
     }
 
@@ -31,32 +35,43 @@ export async function generateEmbedding(text: string): Promise<number[]> {
         // Truncate text to avoid token limits (approx 8000 tokens)
         const truncatedText = text.substring(0, 30000);
 
-        const response = await openai.embeddings.create({
-            model: 'text-embedding-3-small',
-            input: truncatedText,
-            encoding_format: 'float',
-        });
+        if (appConfig.ai.provider === 'openai' && openai) {
+            const response = await openai.embeddings.create({
+                model: 'text-embedding-3-small',
+                input: truncatedText,
+                encoding_format: 'float',
+            });
+            return response.data[0].embedding;
+        } else if (appConfig.ai.provider === 'gemini' && gemini) {
+            const model = gemini.getGenerativeModel({ model: 'gemini-embedding-001' });
+            const result = await model.embedContent({
+                content: { parts: [{ text: truncatedText }], role: 'user' },
+                outputDimensionality: 1536,
+            });
+            return result.embedding.values;
+        } else {
+            throw new Error('Selected AI provider is not initialized');
+        }
 
-        return response.data[0].embedding;
     } catch (error: any) {
         // Handle OpenAI API errors
         if (error?.status === 401) {
             throw new EmbeddingError(
-                'Invalid OpenAI API key',
-                'Your OPENAI_API_KEY appears to be invalid. Please check it at https://platform.openai.com/api-keys'
+                'Invalid API key',
+                'Your API key appears to be invalid. Please check your configuration.'
             );
         }
 
         if (error?.status === 429) {
             throw new EmbeddingError(
-                'OpenAI rate limit exceeded',
-                'You have exceeded your OpenAI API quota. Please check your usage at https://platform.openai.com/usage'
+                'Rate limit exceeded',
+                'You have exceeded your AI provider API quota.'
             );
         }
 
         throw new EmbeddingError(
             `Failed to generate embedding: ${error?.message || 'Unknown error'}`,
-            'Please check your OpenAI API configuration'
+            'Please check your AI provider configuration'
         );
     }
 }

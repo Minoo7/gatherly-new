@@ -23,6 +23,8 @@ interface AppConfig {
     };
     ai: {
         openaiApiKey: string | null;
+        geminiApiKey: string | null;
+        provider: 'openai' | 'gemini';
         isConfigured: boolean;
     };
     storage: {
@@ -63,17 +65,54 @@ function validateConfig(): { config: AppConfig; errors: ConfigError[]; warnings:
         });
     }
 
-    const nextAuthUrl = process.env.NEXTAUTH_URL || 'http://localhost:3000';
+    const nextAuthUrl = process.env.NEXTAUTH_URL || 'http://localhost:3001';
 
-    // Optional but recommended: OpenAI
+    // AI Configuration
     const openaiApiKey = process.env.OPENAI_API_KEY;
+    const geminiApiKey = process.env.GEMINI_API_KEY;
+    const preferredProvider = process.env.AI_PROVIDER as 'openai' | 'gemini' | undefined;
 
-    if (isServer && (!openaiApiKey || openaiApiKey.startsWith('sk-...'))) {
-        warnings.push({
-            key: 'OPENAI_API_KEY',
-            message: 'OpenAI API key not configured - AI features will be disabled',
-            setupInstructions: 'Get your API key from https://platform.openai.com/api-keys'
-        });
+    let provider: 'openai' | 'gemini' = 'openai';
+    let isAiConfigured = false;
+
+    // Determine provider and check configuration
+    if (preferredProvider === 'gemini') {
+        if (geminiApiKey) {
+            provider = 'gemini';
+            isAiConfigured = true;
+        } else {
+            warnings.push({
+                key: 'GEMINI_API_KEY',
+                message: 'Gemini provider selected but API key not configured',
+                setupInstructions: 'Get your API key from https://makersuite.google.com/app/apikey'
+            });
+        }
+    } else if (preferredProvider === 'openai') {
+        if (openaiApiKey && !openaiApiKey.startsWith('sk-...')) {
+            provider = 'openai';
+            isAiConfigured = true;
+        } else {
+            warnings.push({
+                key: 'OPENAI_API_KEY',
+                message: 'OpenAI provider selected but API key not configured',
+                setupInstructions: 'Get your API key from https://platform.openai.com/api-keys'
+            });
+        }
+    } else {
+        // Auto-detect: prefer OpenAI if available, then Gemini
+        if (openaiApiKey && !openaiApiKey.startsWith('sk-...')) {
+            provider = 'openai';
+            isAiConfigured = true;
+        } else if (geminiApiKey) {
+            provider = 'gemini';
+            isAiConfigured = true;
+        } else if (isServer) {
+            warnings.push({
+                key: 'AI_PROVIDER',
+                message: 'No AI provider configured - AI features will be disabled',
+                setupInstructions: 'Set OPENAI_API_KEY or GEMINI_API_KEY in your .env file'
+            });
+        }
     }
 
     // Optional: Vercel Blob Storage
@@ -86,7 +125,7 @@ function validateConfig(): { config: AppConfig; errors: ConfigError[]; warnings:
         });
     }
 
-    const publicUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+    const publicUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3001';
 
     const config: AppConfig = {
         database: {
@@ -94,7 +133,9 @@ function validateConfig(): { config: AppConfig; errors: ConfigError[]; warnings:
         },
         ai: {
             openaiApiKey: openaiApiKey && !openaiApiKey.startsWith('sk-...') ? openaiApiKey : null,
-            isConfigured: !!openaiApiKey && !openaiApiKey.startsWith('sk-...'),
+            geminiApiKey: geminiApiKey || null,
+            provider,
+            isConfigured: isAiConfigured,
         },
         storage: {
             blobToken: blobToken && !blobToken.startsWith('vercel_blob_...') ? blobToken : null,
@@ -165,7 +206,7 @@ export function getFeatureError(feature: 'ai' | 'storage'): string | null {
     if (appConfig[feature].isConfigured) return null;
 
     const warning = warnings.find(w => {
-        if (feature === 'ai') return w.key === 'OPENAI_API_KEY';
+        if (feature === 'ai') return w.key === 'OPENAI_API_KEY' || w.key === 'GEMINI_API_KEY' || w.key === 'AI_PROVIDER';
         if (feature === 'storage') return w.key === 'BLOB_READ_WRITE_TOKEN';
         return false;
     });

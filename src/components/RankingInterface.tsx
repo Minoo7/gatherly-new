@@ -2,13 +2,13 @@
 
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle, TrendingUp, Zap } from 'lucide-react';
 import Link from 'next/link';
+import { ContentCard, ContentItemData } from './ContentCard';
 
 export function RankingInterface() {
     const queryClient = useQueryClient();
@@ -140,7 +140,7 @@ export function RankingInterface() {
 }
 
 interface ComparisonCardProps {
-    item: any;
+    item: ContentItemData;
     onChoose: () => void;
     disabled: boolean;
 }
@@ -155,63 +155,22 @@ function ComparisonCard({ item, onChoose, disabled }: ComparisonCardProps) {
             exit={{ opacity: 0, scale: 0.95 }}
             whileHover={{ scale: 1.02 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+            onMouseEnter={() => setIsHovered(true)}
+            onMouseLeave={() => setIsHovered(false)}
+            className="h-full"
         >
-            <Card
-                className="p-6 cursor-pointer hover:shadow-xl transition-all relative overflow-hidden h-full flex flex-col"
+            <ContentCard
+                item={item}
+                variant="tall"
                 onClick={!disabled ? onChoose : undefined}
-                onMouseEnter={() => setIsHovered(true)}
-                onMouseLeave={() => setIsHovered(false)}
+                showCategories={true}
+                showTags={true}
+                showElo={false}
+                showComparisons={false}
+                showCreatedAt={false}
+                className="h-full"
             >
-                {/* Thumbnail */}
-                {item.thumbnailUrl && (
-                    <div className="relative w-full h-48 mb-4 rounded-lg overflow-hidden bg-muted flex-shrink-0">
-                        <img
-                            src={item.thumbnailUrl}
-                            alt={item.title}
-                            className="w-full h-full object-cover"
-                        />
-                    </div>
-                )}
-
-                {/* Content Type Badge */}
-                <Badge variant="outline" className="mb-3 w-fit">
-                    {item.type}
-                </Badge>
-
-                {/* Title */}
-                <h3 className="font-semibold text-lg mb-2 line-clamp-2">{item.title}</h3>
-
-                {/* Summary */}
-                <p className="text-sm text-muted-foreground line-clamp-3 mb-4 flex-grow">
-                    {item.summary}
-                </p>
-
-                {/* Tags */}
-                {item.tags && item.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-2 mb-4">
-                        {item.tags.slice(0, 3).map((tag: any) => (
-                            <span
-                                key={tag.tag.id}
-                                className="px-2 py-1 bg-secondary text-secondary-foreground rounded-md text-xs"
-                            >
-                                {tag.tag.name}
-                            </span>
-                        ))}
-                        {item.tags.length > 3 && (
-                            <span className="px-2 py-1 bg-secondary/50 text-secondary-foreground rounded-md text-xs">
-                                +{item.tags.length - 3} more
-                            </span>
-                        )}
-                    </div>
-                )}
-
-                {/* Stats */}
-                <div className="flex items-center justify-between text-sm text-muted-foreground mt-auto">
-                    <span>ELO: {Math.round(item.eloRating)}</span>
-                    <span>{item.comparisons} comparisons</span>
-                </div>
-
-                {/* Hover Effect */}
+                {/* Hover Effect Overlay */}
                 <AnimatePresence>
                     {isHovered && (
                         <motion.div
@@ -226,7 +185,7 @@ function ComparisonCard({ item, onChoose, disabled }: ComparisonCardProps) {
                         </motion.div>
                     )}
                 </AnimatePresence>
-            </Card>
+            </ContentCard>
         </motion.div>
     );
 }
