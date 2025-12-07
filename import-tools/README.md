@@ -1,186 +1,269 @@
 # Gatherly Import Tools
 
+CLI tools to export content from external platforms (YouTube, Reddit, Readwise) into a standardized JSON format that can be imported into Gatherly.
+
 ## Overview
 
-The Import Tool is a separate project designed to extract content from external platforms and export it as a standardized JSON format for Gatherly to import.
+```
+┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
+│  YouTube API    │     │                  │     │                 │
+│  Reddit API     │────▶│  Export Scripts  │────▶│  Standardized   │
+│  Readwise API   │     │  (Python CLI)    │     │  JSON File      │
+└─────────────────┘     └──────────────────┘     └────────┬────────┘
+                                                          │
+                                                          ▼
+                                                ┌─────────────────┐
+                                                │  POST /api/     │
+                                                │  import         │
+                                                └────────┬────────┘
+                                                          │
+                                                          ▼
+                                                ┌─────────────────┐
+                                                │  Gatherly DB    │
+                                                └─────────────────┘
+```
 
-**Purpose:** Extract content from external platforms → JSON export
-**Can be:** Python CLI, Node.js script, or browser extension
-**Outputs:** Standardized JSON format for Gatherly import
-**Handles:** OAuth flows, API rate limits, data transformation
+**Key Benefits:**
+- Decoupled from main app (no OAuth complexity in Gatherly codebase)
+- Runs locally on your machine
+- Each tool is independent and self-contained
+- Standardized JSON format works with the existing `/api/import` endpoint
 
-## Benefits
+## Quick Start
 
-- Decoupled from main app (no OAuth complexity in main codebase)
-- Can run locally or as separate service
-- Easier to maintain and debug
-- Can be Python/Node.js/Browser Extension
-- Users can run on-demand vs automatic syncing
+### 1. Choose a Tool
 
-## Architecture
+| Tool | Difficulty | What it exports |
+|------|------------|-----------------|
+| [YouTube](./youtube/) | Easy | Playlists (including Watch Later) |
+| [Reddit](./reddit/) | Easy | Saved posts and comments |
+| [Readwise](./readwise/) | Very Easy | Highlights from books, articles, etc. |
 
-### Import Tool Specification (JSON Output)
+### 2. Set Up the Tool
+
+Each tool has its own folder with a README. General setup:
+
+```bash
+cd import-tools/youtube  # or reddit, readwise
+
+# Create virtual environment
+python -m venv venv
+source venv/bin/activate  # Windows: venv\Scripts\activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Configure credentials (see tool-specific README)
+# ...
+
+# Run export
+python export.py
+```
+
+### 3. Import to Gatherly
+
+After exporting, import the JSON file:
+
+```bash
+curl -X POST http://localhost:3000/api/import \
+  -H "Content-Type: application/json" \
+  -d @youtube_export_PLxxxxx.json
+```
+
+The import endpoint will:
+- **Deduplicate** items by platform + ID (safe to re-import)
+- **Map content types** correctly (video, link, image, text)
+- **Preserve timestamps** from the original platform
+- **Store metadata** for future use
+
+## Standardized JSON Format
+
+All export tools produce this exact format, which matches what `/api/import` expects:
 
 ```json
 {
   "version": "1.0",
-  "source": "youtube" | "reddit" | "twitter" | "instagram" | "tiktok" | "readwise",
-  "exportedAt": "2024-01-15T10:30:00Z",
+  "source": "youtube",
+  "exportedAt": "2024-01-15T10:30:00+00:00",
   "items": [
     {
-      "sourceId": "unique_platform_id", // e.g., YouTube video ID
+      "sourceId": "unique_platform_id",
       "url": "https://...",
       "title": "Item Title",
-      "content": "Full text content or description",
-      "type": "video" | "link" | "image" | "text",
-      "timestamp": "2024-01-15T10:00:00Z",
+      "content": "Description or full text",
+      "type": "video",
+      "timestamp": "2024-01-15T10:00:00+00:00",
       "thumbnailUrl": "https://...",
       "metadata": {
-        "author": "Username",
-        "duration": 600,
-        "platform_specific_field": "value"
+        "author": "Creator Name",
+        "platform_specific": "values"
       }
     }
   ]
 }
 ```
 
-### Example: YouTube Import Tool (Python)
+### Field Reference
 
-```python
-# youtube_import_tool.py
-import os
-import json
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
-from datetime import datetime
+| Field | Type | Description |
+|-------|------|-------------|
+| `version` | string | Always `"1.0"` |
+| `source` | string | `"youtube"`, `"reddit"`, or `"readwise"` |
+| `exportedAt` | string | ISO-8601 UTC timestamp of export |
+| `items` | array | List of content items |
+| `items[].sourceId` | string | Unique ID from source platform |
+| `items[].url` | string | URL to original content |
+| `items[].title` | string | Title or heading |
+| `items[].content` | string | Description, text, or transcript |
+| `items[].type` | string | `"video"`, `"link"`, `"image"`, or `"text"` |
+| `items[].timestamp` | string | ISO-8601 UTC timestamp |
+| `items[].thumbnailUrl` | string\|null | Thumbnail image URL |
+| `items[].metadata` | object | Platform-specific metadata |
 
-def export_youtube_watch_later():
-    """
-    Export YouTube Watch Later playlist to Gatherly JSON format
-    """
-    # OAuth 2.0 setup
-    creds = Credentials.from_authorized_user_file('token.json')
-    youtube = build('youtube', 'v3', credentials=creds)
-    
-    # Get Watch Later playlist
-    playlists = youtube.playlists().list(
-        part='id,snippet',
-        mine=True
-    ).execute()
-    
-    watch_later = next(
-        (p for p in playlists['items'] if p['snippet']['title'] == 'Watch Later'),
-        None
-    )
-    
-    if not watch_later:
-        print("Watch Later playlist not found")
-        return
-    
-    # Get all videos
-    videos = []
-    next_page_token = None
-    
-    while True:
-        playlist_items = youtube.playlistItems().list(
-            part='snippet,contentDetails',
-            playlistId=watch_later['id'],
-            maxResults=50,
-            pageToken=next_page_token
-        ).execute()
-        
-        for item in playlist_items['items']:
-            video_id = item['contentDetails']['videoId']
-            snippet = item['snippet']
-            
-            videos.append({
-                'sourceId': video_id,
-                'url': f'https://youtube.com/watch?v={video_id}',
-                'title': snippet['title'],
-                'content': snippet['description'],
-                'type': 'video',
-                'timestamp': snippet['publishedAt'],
-                'thumbnailUrl': snippet['thumbnails']['high']['url'],
-                'metadata': {
-                    'author': snippet['channelTitle'],
-                    'channelId': snippet['channelId'],
-                }
-            })
-        
-        next_page_token = playlist_items.get('nextPageToken')
-        if not next_page_token:
-            break
-    
-    # Export to JSON
-    output = {
-        'version': '1.0',
-        'source': 'youtube',
-        'exportedAt': datetime.utcnow().isoformat() + 'Z',
-        'items': videos
-    }
-    
-    with open('youtube_export.json', 'w', encoding='utf-8') as f:
-        json.dump(output, f, indent=2, ensure_ascii=False)
-    
-    print(f"Exported {len(videos)} videos to youtube_export.json")
+## Tool-Specific Guides
 
-if __name__ == '__main__':
-    export_youtube_watch_later()
-```
+### YouTube
 
-## Tools to Build (Priority Order)
-
-1. **YouTube** (easiest, best API)
-    - Python script with OAuth
-    - Exports Watch Later + custom playlists
-    - ~100 lines of code
-
-2. **Reddit** (moderate difficulty)
-    - Python script with OAuth
-    - Exports saved posts + comments
-    - ~150 lines of code
-
-3. **Readwise** (very easy)
-    - Simple API token
-    - Exports highlights + articles
-    - ~50 lines of code
-
-4. **Twitter/X** (hard - expensive API)
-    - May need manual export
-    - Or scraping tool
-    - ~200 lines of code
-
-5. **Instagram** (very hard - limited API)
-    - Likely needs manual export
-    - Or browser extension scraper
-
-6. **TikTok** (hard - requires approval)
-    - Needs developer account
-    - May need manual export
-
-**Recommendation:** Build YouTube + Reddit + Readwise tools first. For others, support manual JSON imports where users export their data manually.
-
-## Development Workflow
+Exports playlists using the YouTube Data API with OAuth.
 
 ```bash
-# Each import tool is independent
-cd import-tools/youtube
+cd youtube
+python export.py                      # Interactive selection
+python export.py --playlist-id PLxxx  # Specific playlist
+python export.py --watch-later        # Watch Later playlist
+python export.py --max-items 50       # Limit items
+```
 
-# Setup Python virtual environment
-python -m venv venv
-source venv/bin/activate  # or `venv\Scripts\activate` on Windows
+**Setup requires:** Google Cloud project with YouTube Data API enabled.
 
-# Install dependencies
-pip install google-api-python-client google-auth-httplib2 google-auth-oauthlib
+See [youtube/README.md](./youtube/README.md) for full setup instructions.
 
-# Configure OAuth (see tool README)
-# Run export
-python export.py
+### Reddit
 
-# Import into Gatherly
+Exports saved posts and comments using the Reddit API (PRAW).
+
+```bash
+cd reddit
+python export.py                  # All saved items
+python export.py --posts-only     # Only posts
+python export.py --comments-only  # Only comments
+python export.py --limit 100      # Limit items
+```
+
+**Setup requires:** Reddit app credentials (script type).
+
+See [reddit/README.md](./reddit/README.md) for full setup instructions.
+
+### Readwise
+
+Exports highlights using the Readwise API.
+
+```bash
+cd readwise
+READWISE_TOKEN=xxx python export.py                    # All highlights
+READWISE_TOKEN=xxx python export.py --limit 100        # Limit items
+READWISE_TOKEN=xxx python export.py --updated-after 2024-01-01  # Incremental
+```
+
+**Setup requires:** Readwise access token from https://readwise.io/access_token
+
+See [readwise/README.md](./readwise/README.md) for full setup instructions.
+
+## Authentication Notes
+
+### Current State (Development)
+
+While Gatherly's authentication is mocked, all imports go to a single default user. This is fine for local development and testing.
+
+### Future (Production)
+
+Once real authentication is implemented, you'll need to either:
+1. **Use an API token** - Pass `Authorization: Bearer <token>` header
+2. **Use the web UI** - Upload JSON through a browser-based import page
+
+The export tools remain unchanged - they only produce JSON files.
+
+## Common Issues
+
+### "No items found"
+
+- Verify you have saved/Watch Later content on the platform
+- Check that credentials are correct
+- Try without filters (--limit, --updated-after) first
+
+### Import says "skipped X duplicates"
+
+This is expected behavior. Items are deduplicated by `platformSource + platformId`. Re-importing the same file is safe.
+
+### Rate limiting
+
+All platforms have API rate limits:
+- **YouTube**: 10,000 quota units/day
+- **Reddit**: 60 requests/minute
+- **Readwise**: Varies, but generous for personal use
+
+Use `--limit` for testing to avoid hitting limits.
+
+## Development
+
+### Shared Utilities
+
+The `common/` folder contains shared code:
+
+```python
+from common import (
+    normalize_timestamp,    # Convert various time formats to ISO-8601 UTC
+    create_import_item,     # Build a standardized item dict
+    create_import_data,     # Build the top-level export structure
+    write_export_file,      # Write JSON with consistent formatting
+)
+```
+
+### Adding a New Platform
+
+1. Create a new folder: `import-tools/newplatform/`
+2. Add `export.py`, `requirements.txt`, and `README.md`
+3. Use the shared utilities from `common/`
+4. Follow the same CLI pattern (argparse with --output, --limit, etc.)
+5. Produce JSON matching the standardized format
+
+### Testing
+
+```bash
+# Export a small batch
+python export.py --limit 5 --output test.json
+
+# Verify JSON structure
+python -c "import json; print(json.load(open('test.json'))['items'][0])"
+
+# Import to local Gatherly
 curl -X POST http://localhost:3000/api/import \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer YOUR_API_TOKEN" \
-  -d @youtube_export.json
+  -d @test.json
+
+# Verify in Gatherly UI
+open http://localhost:3000
+```
+
+## File Structure
+
+```
+import-tools/
+├── README.md              # This file
+├── .gitignore             # Ignores credentials, tokens, exports
+├── common/                # Shared utilities
+│   ├── __init__.py
+│   └── utils.py
+├── youtube/
+│   ├── export.py
+│   ├── requirements.txt
+│   └── README.md
+├── reddit/
+│   ├── export.py
+│   ├── requirements.txt
+│   └── README.md
+└── readwise/
+    ├── export.py
+    ├── requirements.txt
+    └── README.md
 ```
