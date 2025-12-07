@@ -96,6 +96,7 @@ export default async function Top20Page({ searchParams }: PageProps) {
                         showElo={false}
                         showComparisons={true}
                         showCreatedAt={false}
+                        totalItems={workingSet.totalUnconsumed}
                         actions={
                             <div className="flex flex-col gap-2 flex-shrink-0">
                                 {item.url && (

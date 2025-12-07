@@ -2,6 +2,7 @@ import Elo from 'elo-rank';
 import { db } from '@/lib/db';
 import { contentItems, rankingComparisons, contentItemsCategories, type ContentItemWithRelations } from '@/lib/db/schema';
 import { eq, and, lt, desc, asc, inArray, or, count, countDistinct } from 'drizzle-orm';
+import { needsMoreComparisons, getConfidenceResult, type ConfidenceResult } from './confidence';
 
 export interface Top20Filters {
     categoryIds?: string[];
@@ -195,7 +196,7 @@ export class SwissEloRankingSystem {
 
         // Update database in transaction
         let comparisonId: string | undefined;
-        
+
         await db.transaction(async (tx) => {
             // Record comparison and get the ID
             const [inserted] = await tx.insert(rankingComparisons).values({
@@ -205,7 +206,7 @@ export class SwissEloRankingSystem {
                 roundNumber,
                 context,
             }).returning({ id: rankingComparisons.id });
-            
+
             comparisonId = inserted.id;
 
             // Update winner
@@ -306,8 +307,6 @@ export class SwissEloRankingSystem {
             });
         }
 
-        const needsRefinement = topItems.filter(item => item.comparisons < 10).length > 0;
-
         // Get total count (with same filter if applied)
         let totalUnconsumed: number;
         if (filters?.categoryIds && filters.categoryIds.length > 0) {
@@ -345,6 +344,12 @@ export class SwissEloRankingSystem {
 
             totalUnconsumed = Number(countResult[0].count);
         }
+
+        // Calculate needsRefinement using confidence system
+        // An item needs refinement if it has low confidence AND there might be unplayed pairs
+        const needsRefinement = topItems.some(item =>
+            needsMoreComparisons(item.comparisons, totalUnconsumed)
+        );
 
         return {
             items: topItems,

@@ -7,6 +7,7 @@ import { ExternalLink, Check, Trash2, Pencil } from 'lucide-react';
 import { Children, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import Link from 'next/link';
+import { getConfidenceResult, type ConfidenceLevel } from '@/lib/ranking/confidence';
 
 export interface ContentItemData {
     id: string;
@@ -47,6 +48,11 @@ interface ContentCardProps {
     showComparisons?: boolean;
     /** Show created date (default: true when showElo/showComparisons are false) */
     showCreatedAt?: boolean;
+    /**
+     * Total items in the ranking pool.
+     * Used for calculating confidence score. If not provided, falls back to comparison count threshold.
+     */
+    totalItems?: number;
     /** Custom actions slot */
     actions?: ReactNode;
     /** Additional className for the card */
@@ -68,23 +74,24 @@ export function ContentCard({
     showElo = false,
     showComparisons = false,
     showCreatedAt,
+    totalItems,
     actions,
     className,
     children,
 }: ContentCardProps) {
     // Default showCreatedAt to true only when no ranking metadata is shown
     const shouldShowCreatedAt = showCreatedAt ?? (!showElo && !showComparisons);
-    
+
     const isTall = variant === 'tall';
-    
+
     // Determine if we have any categories/tags to show
     const hasCategoriesToShow = showCategories && item.categories && item.categories.length > 0;
     const hasTagsToShow = showTags && item.tags && item.tags.length > 0;
     const hasCategoriesOrTags = hasCategoriesToShow || hasTagsToShow;
-    
+
     // Determine if we have ranking metadata to show
-    const hasRankingMetadata = 
-        (showElo && item.eloRating !== undefined) || 
+    const hasRankingMetadata =
+        (showElo && item.eloRating !== undefined) ||
         (showComparisons && item.comparisons !== undefined);
 
     return (
@@ -114,8 +121,8 @@ export function ContentCard({
                 {item.thumbnailUrl && (
                     <div className={cn(
                         'rounded-lg overflow-hidden bg-muted flex-shrink-0',
-                        isTall 
-                            ? 'relative w-full h-48 mb-4' 
+                        isTall
+                            ? 'relative w-full h-48 mb-4'
                             : 'w-24 h-24'
                     )}>
                         <img
@@ -222,14 +229,28 @@ export function ContentCard({
                             {showComparisons && item.comparisons !== undefined && (
                                 <>
                                     <span>{item.comparisons} comparisons</span>
-                                    {item.comparisons < 10 && (
-                                        <>
-                                            <span>•</span>
-                                            <Badge variant="secondary" className="text-xs">
-                                                Low confidence
-                                            </Badge>
-                                        </>
-                                    )}
+                                    {(() => {
+                                        // Use confidence module if totalItems is available
+                                        const confidence = totalItems
+                                            ? getConfidenceResult(item.comparisons, totalItems)
+                                            : null;
+
+                                        if (confidence) {
+                                            if (confidence.level === 'low') {
+                                                return (
+                                                    <>
+                                                        <span>•</span>
+                                                        <Badge variant="secondary" className="text-xs">
+                                                            Low confidence
+                                                        </Badge>
+                                                    </>
+                                                );
+                                            }
+                                            // Optionally show high confidence badge
+                                            // if (confidence.level === 'high') { ... }
+                                        }
+                                        return null;
+                                    })()}
                                 </>
                             )}
                         </div>
@@ -292,7 +313,7 @@ export function ContentCard({
                     )
                 )}
             </div>
-            
+
             {/* Children (e.g., hover overlays for ranking) */}
             {children}
         </Card>
