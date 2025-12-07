@@ -6,6 +6,7 @@ import { Button } from './ui/button';
 import { ExternalLink, Check, Trash2, Pencil } from 'lucide-react';
 import { Children, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import Link from 'next/link';
 
 export interface ContentItemData {
     id: string;
@@ -17,8 +18,8 @@ export interface ContentItemData {
     consumed?: boolean;
     eloRating?: number;
     comparisons?: number;
-    categories?: { category: { id?: string; name: string } }[];
-    tags?: { tag: { id?: string; name: string } }[];
+    categories?: { category: { id?: string; name: string; slug?: string } }[];
+    tags?: { tag: { id?: string; name: string; slug?: string } }[];
     createdAt?: string | Date;
 }
 
@@ -175,22 +176,26 @@ export function ContentCard({
                             isTall ? 'mb-4' : 'mb-2'
                         )}>
                             {hasCategoriesToShow && item.categories?.map((c, idx) => (
-                                <span
+                                <Link
                                     key={c.category.id || `category-${idx}-${c.category.name}`}
-                                    className="text-xs bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200 px-2 py-0.5 rounded"
+                                    href={`/search?category=${c.category.slug || c.category.name.toLowerCase()}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="text-xs bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200 px-2 py-0.5 rounded hover:underline hover:opacity-80 transition-opacity"
                                 >
                                     {c.category.name}
-                                </span>
+                                </Link>
                             ))}
                             {hasTagsToShow && (
                                 <>
                                     {item.tags?.slice(0, 3).map((t, idx) => (
-                                        <span
+                                        <Link
                                             key={t.tag.id || `tag-${idx}-${t.tag.name}`}
-                                            className="text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded"
+                                            href={`/search?tag=${t.tag.slug || t.tag.name.toLowerCase()}`}
+                                            onClick={(e) => e.stopPropagation()}
+                                            className="text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded hover:underline hover:opacity-80 transition-opacity"
                                         >
                                             #{t.tag.name}
-                                        </span>
+                                        </Link>
                                     ))}
                                     {item.tags && item.tags.length > 3 && (
                                         <span className="text-xs bg-muted/50 text-muted-foreground px-2 py-0.5 rounded">

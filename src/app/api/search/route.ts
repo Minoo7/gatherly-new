@@ -14,17 +14,27 @@ export async function GET(req: NextRequest) {
         const type = searchParams.get('type') || undefined;
         const mode = searchParams.get('mode') || 'fulltext'; // 'fulltext' or 'fuzzy'
 
-        console.log(`[SEARCH] userId: ${userId}, query: "${query}", mode: ${mode}, type: ${type}`);
+        const tagsParam = searchParams.get('tags') || searchParams.get('tag');
+        const categoriesParam = searchParams.get('categories') || searchParams.get('category');
 
-        if (!query) {
+        const tags = tagsParam ? tagsParam.split(',').map(t => t.trim()).filter(Boolean) : undefined;
+        const categories = categoriesParam ? categoriesParam.split(',').map(c => c.trim()).filter(Boolean) : undefined;
+
+        console.log(`[SEARCH] userId: ${userId}, query: "${query}", mode: ${mode}, type: ${type}, tags: ${tags}, categories: ${categories}`);
+
+        if (!query && !type && !tags && !categories) {
             return NextResponse.json([]);
         }
 
         let results;
-        if (mode === 'fuzzy') {
-            results = await fuzzySearch(userId, query);
+        if (mode === 'fuzzy' && query) {
+            results = await fuzzySearch(userId, query, { type, tags, categories });
         } else {
-            results = await searchContent(userId, query, { type });
+            results = await searchContent(userId, query || '', {
+                type,
+                tags,
+                categories
+            });
         }
 
         console.log(`[SEARCH] Found ${results.length} results`);
