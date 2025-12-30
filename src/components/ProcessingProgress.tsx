@@ -74,8 +74,16 @@ export function ProcessingProgress() {
             if (!res.ok) throw new Error('Failed to fetch status');
             return res.json();
         },
-        refetchInterval: 1000, // Poll every second while processing
+        refetchInterval: (query) => {
+            // Only poll when there are items actively processing
+            const count = query?.state?.data?.count ?? 0;
+            if (count === 0) {
+                return false; // Stop polling when no items processing
+            }
+            return 2000; // Poll every 2 seconds while processing (was 1s, reduced for less noise)
+        },
         refetchIntervalInBackground: false,
+        staleTime: 1000, // Consider data fresh for 1 second
     });
 
     if (isLoading || !data?.processing?.length) {

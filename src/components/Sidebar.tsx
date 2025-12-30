@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import {
     LayoutDashboard,
@@ -11,7 +11,8 @@ import {
     Settings,
     PlusCircle,
     Trash2,
-    Archive
+    Archive,
+    LogOut
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -45,6 +46,13 @@ const sidebarItems = [
 
 export function Sidebar() {
     const pathname = usePathname();
+    const router = useRouter();
+
+    const handleLogout = async () => {
+        await fetch('/api/auth/logout', { method: 'POST' });
+        router.push('/login');
+        router.refresh();
+    };
 
     return (
         <div className="flex h-full w-64 flex-col border-r bg-card">
@@ -74,14 +82,23 @@ export function Sidebar() {
                 })}
             </div>
 
-            <div className="p-4 border-t">
+            <div className="p-4 border-t space-y-2">
                 <Link href="/settings">
                     <Button variant="ghost" className="w-full justify-start gap-3">
                         <Settings className="h-4 w-4" />
                         Settings
                     </Button>
                 </Link>
+                <Button
+                    variant="ghost"
+                    className="w-full justify-start gap-3 text-muted-foreground hover:text-destructive"
+                    onClick={handleLogout}
+                >
+                    <LogOut className="h-4 w-4" />
+                    Logout
+                </Button>
             </div>
         </div>
     );
 }
+

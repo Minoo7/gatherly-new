@@ -1,7 +1,7 @@
 export type ContentType = 'link' | 'video' | 'image' | 'audio' | 'text' | 'task' | 'idea' | 'recipe' | 'article';
 
 export function detectContentType(
-    content: string,
+    content: string | null | undefined,
     file: File | null,
     hint?: string | null
 ): ContentType {
@@ -11,11 +11,14 @@ export function detectContentType(
         if (file.type.startsWith('audio/')) return 'audio';
     }
 
+    // Ensure content is a string
+    const contentStr = typeof content === 'string' ? content.trim() : '';
+
     // Check if it's a URL
     const urlRegex = /^https?:\/\//i;
-    if (urlRegex.test(content.trim())) {
+    if (contentStr && urlRegex.test(contentStr)) {
         try {
-            const url = new URL(content.trim());
+            const url = new URL(contentStr);
 
             // YouTube
             if (url.hostname.includes('youtube.com') || url.hostname.includes('youtu.be')) {
@@ -50,8 +53,8 @@ export function detectContentType(
     }
 
     // Check if it's base64 data
-    if (content.startsWith('data:image/')) return 'image';
-    if (content.startsWith('data:audio/')) return 'audio';
+    if (contentStr.startsWith('data:image/')) return 'image';
+    if (contentStr.startsWith('data:audio/')) return 'audio';
 
     // Use hint if provided
     if (hint) {

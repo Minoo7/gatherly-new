@@ -7,17 +7,73 @@ import { contentItems } from '@/lib/db/schema';
 import { logContentCreation } from '@/lib/backup/logger';
 import { and, eq, desc, or, ne } from 'drizzle-orm';
 
+/**
+ * Extract plain text from RTF content (iOS clipboard often sends RTF)
+ * This is a simple extraction - handles common cases from iOS clipboard
+ */
+function extractFromRTF(rtf: string): string | null {
+    // First, try to extract URLs from the RTF
+    const urlMatch = rtf.match(/https?:\/\/[^\s\\}]+/);
+    if (urlMatch) {
+        // Clean up any RTF escaping in the URL
+        return urlMatch[0].replace(/\\[^\\]/g, '');
+    }
+
+    // Try to extract plain text by removing RTF control sequences
+    let text = rtf
+        // Remove RTF header and font tables
+        .replace(/^\{\\rtf1[\s\S]*?\\pard\s*/i, '')
+        // Remove color/font definitions
+        .replace(/\{\\[^}]*\}/g, '')
+        // Remove control words (e.g., \f0, \fs24, \par)
+        .replace(/\\[a-z]+\d*\s?/gi, '')
+        // Remove escaped characters
+        .replace(/\\'[0-9a-f]{2}/gi, '')
+        // Remove remaining braces
+        .replace(/[{}]/g, '')
+        // Clean up whitespace
+        .trim();
+
+    return text || null;
+}
+
+/**
+ * Clean and normalize content from various sources (iOS Shortcuts, etc.)
+ */
+function normalizeContent(raw: string): string | null {
+    const trimmed = raw.trim();
+
+    // Check if it's RTF format (iOS clipboard often sends this)
+    if (trimmed.startsWith('{\\rtf')) {
+        const extracted = extractFromRTF(trimmed);
+        if (extracted) {
+            return extracted;
+        }
+        // If extraction failed, return null - don't save RTF garbage
+        return null;
+    }
+
+    return trimmed || null;
+}
+
 export async function POST(req: NextRequest) {
     try {
+        // Authentication is handled by middleware - if we reach here, user is authenticated
         const userId = await getUserId(req);
         if (!userId) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
 
         const formData = await req.formData();
-        const content = formData.get('content') as string | null;
+        const rawContent = formData.get('content');
         const file = formData.get('file') as File | null;
         const typeHint = formData.get('typeHint') as string | null;
+        const platformSource = formData.get('platformSource') as string | null;
+
+        // Ensure content is a string and normalize it (iOS Shortcuts may send RTF or other formats)
+        const content = rawContent !== null && rawContent !== undefined
+            ? normalizeContent(String(rawContent))
+            : null;
 
         if (!content && !file) {
             return NextResponse.json({ error: 'Content or file required' }, { status: 400 });
@@ -34,6 +90,7 @@ export async function POST(req: NextRequest) {
             contentType,
             typeHint: typeHint || undefined,
             source: 'manual',
+            platformSource: platformSource || undefined,
         };
 
         // Create item immediately with pending status

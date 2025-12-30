@@ -43,11 +43,8 @@ export async function generateEmbedding(text: string): Promise<number[]> {
             });
             return response.data[0].embedding;
         } else if (appConfig.ai.provider === 'gemini' && gemini) {
-            const model = gemini.getGenerativeModel({ model: 'gemini-embedding-001' });
-            const result = await model.embedContent({
-                content: { parts: [{ text: truncatedText }], role: 'user' },
-                outputDimensionality: 1536,
-            });
+            const model = gemini.getGenerativeModel({ model: 'text-embedding-004' });
+            const result = await model.embedContent(truncatedText);
             return result.embedding.values;
         } else {
             throw new Error('Selected AI provider is not initialized');
